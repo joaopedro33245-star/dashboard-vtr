@@ -213,7 +213,8 @@ export default async function handler(req, res) {
     try {
       const r = await fetch("https://api.segware.com.br" + caminho, { headers: { Authorization: tk.startsWith("Bearer ") ? tk : "Bearer " + tk, Accept: "application/json" } });
       const t = await r.text();
-      return res.status(200).json({ status: r.status, tipo: r.headers.get("content-type"), corpo: t.slice(0, 200000) });
+      const de = Math.max(0, parseInt(req.query.de) || 0);
+      return res.status(200).json({ status: r.status, tipo: r.headers.get("content-type"), total: t.length, de, corpo: t.slice(de, de + 200000) });
     } catch (e) { return res.status(500).json({ error: e.message }); }
   }
 
