@@ -6680,7 +6680,7 @@ function RotasDesligTab({ supabaseClient }) {
     } catch (e) {}
   })(); }, []);
 
-  const rotaNome = id => { const r = rotasAll.find(x => x.id === id); return r ? r.description : ("rota " + id); };
+  const rotaNome = id => { if (!id || id === 4093) return "Sem rota"; const r = rotasAll.find(x => x.id === id); return r ? r.description : ("rota " + id); };
   const toggle = (set, setSet, v) => { const n = new Set(set); n.has(v) ? n.delete(v) : n.add(v); setSet(n); };
   const usarPreset = () => { setRotasSel(new Set(ROTAS_PORTARIA)); setEmpSel(new Set(EMP_PORTARIA)); };
   const rotaDoAchado = a => rotasSel.has(a.routeId) ? a.routeId : (rotasSel.has(a.route2Id) ? a.route2Id : a.routeId);
@@ -6691,7 +6691,7 @@ function RotasDesligTab({ supabaseClient }) {
   async function buscar() {
     setErro(""); setRes([]); setRotaFiltro(""); parar.current = false;
     const rotas = [...rotasSel]; const emps = [...empSel];
-    if (!rotas.length) { setErro("Escolha ao menos uma rota."); return; }
+    if (modo !== "semRota" && !rotas.length) { setErro("Escolha ao menos uma rota."); return; }
     if (!emps.length) { setErro("Escolha ao menos uma filial para varrer."); return; }
     setProg({ fase:"Carregando contas", feitos:0, tot:0 });
     let t = await pegarTok();
@@ -6757,6 +6757,7 @@ function RotasDesligTab({ supabaseClient }) {
           <div style={{ display:"flex", gap:6, marginBottom:14, flexWrap:"wrap" }}>
             <button onClick={() => setModo("deslig")} style={{ ...selR, padding:"6px 12px", fontSize:12, border:"none", background: modo === "deslig" ? "#0ea5e9" : "var(--card)", color: modo === "deslig" ? "#fff" : "var(--tx)" }}>Desligados no período</button>
             <button onClick={() => setModo("ativos")} style={{ ...selR, padding:"6px 12px", fontSize:12, border:"none", background: modo === "ativos" ? "#0ea5e9" : "var(--card)", color: modo === "ativos" ? "#fff" : "var(--tx)" }}>Todos ativos da rota</button>
+            <button onClick={() => setModo("semRota")} style={{ ...selR, padding:"6px 12px", fontSize:12, border:"none", background: modo === "semRota" ? "#0ea5e9" : "var(--card)", color: modo === "semRota" ? "#fff" : "var(--tx)" }}>Sem rota</button>
           </div>
           <div style={{ display:"flex", gap:20, flexWrap:"wrap" }}>
             <div style={{ flex:"1 1 320px", minWidth:280 }}>
@@ -6795,7 +6796,7 @@ function RotasDesligTab({ supabaseClient }) {
           </div>
           <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap", marginTop:14 }}>
             {!prog ? (
-              <button onClick={buscar} disabled={!rotasSel.size || !empSel.size} style={{ ...selR, fontWeight:800, border:"none", background:(rotasSel.size && empSel.size) ? "#0ea5e9" : "var(--card)", color:(rotasSel.size && empSel.size) ? "#fff" : "var(--tx)" }}>🔎 Buscar</button>
+              <button onClick={buscar} disabled={(modo !== "semRota" && !rotasSel.size) || !empSel.size} style={{ ...selR, fontWeight:800, border:"none", background:((modo === "semRota" || rotasSel.size) && empSel.size) ? "#0ea5e9" : "var(--card)", color:((modo === "semRota" || rotasSel.size) && empSel.size) ? "#fff" : "var(--tx)" }}>🔎 Buscar</button>
             ) : (
               <>
                 <div style={{ flex:1, minWidth:160, height:8, borderRadius:99, background:"rgba(var(--ink),0.08)" }}><div style={{ width:(prog.tot ? prog.feitos / prog.tot * 100 : 5) + "%", height:"100%", borderRadius:99, background:"#0ea5e9", transition:"width .3s" }} /></div>
