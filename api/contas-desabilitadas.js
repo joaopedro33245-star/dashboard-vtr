@@ -169,6 +169,15 @@ export default async function handler(req, res) {
       return res.status(200).json({ checados: ids.length, achados });
     }
 
+    if (fase === "sigexplore") {
+      const caminho = String(req.query.path || "");
+      const H = { Authorization: auth, Accept: "application/json" };
+      const r = await fetch(SIGMA_BASE + caminho, { headers: H });
+      const t = await r.text();
+      const de = Math.max(0, parseInt(req.query.de) || 0);
+      return res.status(200).json({ status: r.status, total: t.length, de, corpo: t.slice(de, de + 100000) });
+    }
+
     return res.status(400).json({ error: "Use fase=contas ou fase=hist" });
   } catch (e) { return res.status(500).json({ error: e.message }); }
 }
