@@ -229,6 +229,7 @@ export default async function handler(req, res) {
         let pa = null;
         try { const rr = await fetch("https://api.segware.com.br/v2/accounts?accountCode=" + encodeURIComponent(c.accountCode), { headers: pubH }); const arr = await rr.json(); pa = (Array.isArray(arr) ? arr : []).find(a => a.id === c.id); } catch {}
         if (!pa) return;
+        if (modo === "semRota") { if (pa.enabled === false) return; if (!pa.routeId || pa.routeId === 4093) achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, routeId: pa.routeId || null, route2Id: pa.route2Id || null, enabled: true }); return; }
         if (rotas.length && !rotas.includes(pa.routeId) && !rotas.includes(pa.route2Id)) return;
         if (pa.enabled === false) return;
         if (modo === "ativos") { achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, routeId: pa.routeId, route2Id: pa.route2Id, enabled: true }); return; }
