@@ -126,6 +126,49 @@ export default async function handler(req, res) {
       return res.status(200).json({ checados: ids.length, achados });
     }
 
+    if (fase === "peek") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const id = b.id || req.query.id;
+      if (!id) return res.status(400).json({ error: "Informe id" });
+      const H = { Authorization: auth, Accept: "application/json" };
+      const r = await fetch(SIGMA_BASE + "/accounts/" + id, { headers: H });
+      let j = {}; try { j = await r.json(); } catch {}
+      return res.status(200).json({ status: r.status, keys: Object.keys(j || {}), routeId: j.routeId, route2Id: j.route2Id, enabled: j.enabled, temHistoric: Array.isArray(j.historic), histLen: Array.isArray(j.historic) ? j.historic.length : 0 });
+    }
+
+    // clientes de rotas específicas, HABILITADOS hoje, que tiveram desligamento do monitoramento (serviço 17) nos últimos N meses
+    if (fase === "rotasDesliga") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const ids = Array.isArray(b.ids) ? b.ids.slice(0, 400) : [];
+      if (!ids.length) return res.status(400).json({ error: "Informe ids[] (até 400 por chamada)" });
+      const meses = Number(b.meses) || 2;
+      const corte = Date.now() - meses * 30 * 864e5;
+      const rotas = Array.isArray(b.rotas) ? b.rotas.map(Number) : [];
+      const soAtivos = b.soAtivos !== false;
+      const H = { Authorization: auth, Accept: "application/json" };
+      const achados = [];
+      await emLotes(ids, 10, async (id) => {
+        const r = await fetch(SIGMA_BASE + "/accounts/" + id, { headers: H });
+        if (!r.ok) return;
+        let j = {}; try { j = await r.json(); } catch { return; }
+        const rid = j.routeId, r2 = j.route2Id;
+        if (rotas.length && !rotas.includes(rid) && !rotas.includes(r2)) return;
+        if (soAtivos && j.enabled === false) return;
+        const hist = Array.isArray(j.historic) ? j.historic : [];
+        let desl = null;
+        for (const h of hist) {
+          if (h.service !== 17) continue;
+          if (h.status !== false) continue;
+          if (!h.changeDate || h.changeDate < corte) continue;
+          if (!desl || h.changeDate > desl.ts) { const p = PARTES(h.changeDate); desl = { ts: h.changeDate, quando: `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`, quem: h.personName || null, obs: h.observation || null }; }
+        }
+        if (!desl) return;
+        achados.push({ accountCode: j.accountCode, tradeName: j.tradeName, companyName: j.corporateName || j.tradeName, routeId: rid, route2Id: r2, habilitadoHoje: j.enabled !== false, ultimoDesligamento: desl.quando, quem: desl.quem, observacao: desl.obs });
+      });
+      achados.sort((a, b2) => (a.ultimoDesligamento < b2.ultimoDesligamento ? 1 : -1));
+      return res.status(200).json({ checados: ids.length, achados });
+    }
+
     return res.status(400).json({ error: "Use fase=contas ou fase=hist" });
   } catch (e) { return res.status(500).json({ error: e.message }); }
 }
