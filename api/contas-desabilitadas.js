@@ -211,6 +211,39 @@ export default async function handler(req, res) {
       return res.status(200).json({ rotas, totalContas: contas.length, naRotaHabilitadas: alvo.length, achados });
     }
 
+    // verifica um LOTE de contas: pega routeId (pública) + historic de desligamento (interna). Cliente pagina.
+    if (fase === "rotasChk") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const contas = Array.isArray(b.contas) ? b.contas.slice(0, 160) : [];
+      if (!contas.length) return res.status(400).json({ error: "Informe contas[] (até 160 por chamada)" });
+      const rotas = Array.isArray(b.rotas) ? b.rotas.map(Number) : [];
+      const meses = Number(b.meses) || 2;
+      const corte = Date.now() - meses * 30 * 864e5;
+      const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
+      const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
+      const H = { Authorization: auth, Accept: "application/json" };
+      const achados = [];
+      await emLotes(contas, 12, async (c) => {
+        if (c.enabled === false) return;
+        let pa = null;
+        try { const rr = await fetch("https://api.segware.com.br/v2/accounts?accountCode=" + encodeURIComponent(c.accountCode), { headers: pubH }); const arr = await rr.json(); pa = (Array.isArray(arr) ? arr : []).find(a => a.id === c.id); } catch {}
+        if (!pa) return;
+        if (rotas.length && !rotas.includes(pa.routeId) && !rotas.includes(pa.route2Id)) return;
+        if (pa.enabled === false) return;
+        let j = {}; try { const r = await fetch(SIGMA_BASE + "/accounts/" + c.id, { headers: H }); if (!r.ok) return; j = await r.json(); } catch { return; }
+        const hist = Array.isArray(j.historic) ? j.historic : [];
+        let desl = null;
+        for (const h of hist) {
+          if (h.service !== 17 || h.status !== false) continue;
+          if (!h.changeDate || h.changeDate < corte) continue;
+          if (!desl || h.changeDate > desl.ts) { const p = PARTES(h.changeDate); desl = { ts: h.changeDate, quando: `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`, quem: h.personName || null, obs: h.observation || null }; }
+        }
+        if (!desl) return;
+        achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, routeId: pa.routeId, route2Id: pa.route2Id, ultimoDesligamento: desl.quando, quem: desl.quem, observacao: desl.obs });
+      });
+      return res.status(200).json({ checados: contas.length, achados });
+    }
+
     return res.status(400).json({ error: "Use fase=contas ou fase=hist" });
   } catch (e) { return res.status(500).json({ error: e.message }); }
 }
