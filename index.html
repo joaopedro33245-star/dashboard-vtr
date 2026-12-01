@@ -6652,6 +6652,128 @@ function EquipamentosTab({ supabaseClient, usuario }) {
   );
 }
 
+function BuscarChipTab({ supabaseClient }) {
+  const selR = { padding:"8px 12px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:"var(--card)", color:"var(--tx)", fontSize:13, cursor:"pointer" };
+  const [chip, setChip] = useState("");
+  const [empSel, setEmpSel] = useState(new Set([3244, 3251]));
+  const [prog, setProg] = useState(null);
+  const [res, setRes] = useState(null);
+  const [erro, setErro] = useState("");
+  const parar = useRef(false);
+
+  async function pegarTok() { const { data } = await supabaseClient.auth.getSession(); return data && data.session && data.session.access_token; }
+  const toggle = v => { const n = new Set(empSel); n.has(v) ? n.delete(v) : n.add(v); setEmpSel(n); };
+  const empresaNome = id => EMPRESAS_SEGWARE[id] || ("empresa " + id);
+
+  async function buscar() {
+    const alvo = String(chip).replace(/\D/g, "");
+    if (alvo.length < 5) { setErro("Digite o numero do chip (ICCID)."); return; }
+    const emps = [...empSel];
+    if (!emps.length) { setErro("Escolha ao menos uma filial para varrer."); return; }
+    setErro(""); setRes(null); parar.current = false;
+    setProg({ fase:"Carregando contas", feitos:0, tot:0 });
+    let t = await pegarTok();
+    let contas = [];
+    for (const cid of emps) {
+      try {
+        const r = await fetch("/api/contas-desabilitadas?fase=contas&companyId=" + cid, { headers:{ authorization:"Bearer " + t } });
+        const j = await r.json(); const arr = Array.isArray(j) ? j : (j.contas || j.accounts || j.data || []);
+        contas = contas.concat(Array.isArray(arr) ? arr : []);
+      } catch (e) { setErro("Falha ao listar contas da filial " + cid + ": " + e.message); setProg(null); return; }
+      if (parar.current) { setProg(null); return; }
+    }
+    if (!contas.length) { setErro("Nenhuma conta encontrada nas filiais escolhidas."); setProg(null); return; }
+    const B = 150; let achados = [];
+    setProg({ fase:"Procurando chip", feitos:0, tot:contas.length });
+    for (let i = 0; i < contas.length && !parar.current; i += B) {
+      const lote = contas.slice(i, i + B); let ok = false;
+      for (let tr = 0; tr < 2 && !ok; tr++) {
+        try {
+          if (tr) t = await pegarTok();
+          const r = await fetch("/api/contas-desabilitadas?fase=rotasChk", { method:"POST", headers:{ authorization:"Bearer " + t, "content-type":"application/json" }, body: JSON.stringify({ contas:lote, chip:alvo, modo:"chip" }) });
+          const j = await r.json();
+          if (j.error) throw new Error(j.error);
+          if (j.achados && j.achados.length) achados = achados.concat(j.achados);
+          ok = true;
+        } catch (e) { if (tr === 1) setErro("Erro ao procurar: " + e.message); }
+      }
+      setProg({ fase:"Procurando chip", feitos:Math.min(i + B, contas.length), tot:contas.length });
+      if (achados.length) break;
+    }
+    setRes(achados);
+    setProg(null);
+  }
+
+  return (
+    <div>
+      <Card style={{ marginBottom:16 }}>
+        <div style={{ padding:"16px 20px" }}>
+          <div style={{ fontWeight:700, fontSize:15, marginBottom:4 }}>📶 Buscar chip (SIM)</div>
+          <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.55)", marginBottom:14, lineHeight:1.5 }}>
+            Cole o número do chip (ICCID) e veja se ele está cadastrado em alguma conta da Segware. A busca lê o campo do chip (comunicação GPRS) conta a conta e para assim que encontra.
+          </div>
+          <div style={{ display:"flex", gap:20, flexWrap:"wrap", alignItems:"flex-start" }}>
+            <div style={{ flex:"1 1 320px", minWidth:280 }}>
+              <div style={{ fontWeight:700, fontSize:13, marginBottom:6 }}>Número do chip</div>
+              <input value={chip} onChange={e => setChip(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !prog) buscar(); }} placeholder="Ex.: 89553202100088428806" style={{ ...selR, width:"100%", cursor:"text", fontFamily:"monospace", letterSpacing:0.5 }} />
+              <div style={{ fontSize:11.5, color:"rgba(var(--ink),0.4)", marginTop:4 }}>Pode colar com espaços/pontos — considero só os números. Aceita parte final do ICCID também.</div>
+            </div>
+            <div style={{ flex:"1 1 240px", minWidth:230 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6, flexWrap:"wrap" }}>
+                <span style={{ fontWeight:700, fontSize:13 }}>Filiais a varrer</span>
+                <button onClick={() => setEmpSel(new Set(Object.keys(EMPRESAS_SEGWARE).map(Number)))} style={{ ...selR, padding:"4px 10px", fontSize:11.5 }}>Todas</button>
+                {empSel.size > 0 && <button onClick={() => setEmpSel(new Set())} style={{ ...selR, padding:"4px 10px", fontSize:11.5 }}>Limpar</button>}
+              </div>
+              <div style={{ border:"1px solid rgba(var(--ink),0.1)", borderRadius:9, padding:"4px 2px", maxHeight:160, overflowY:"auto" }}>
+                {Object.entries(EMPRESAS_SEGWARE).map(([id, n]) => (
+                  <label key={id} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 8px", fontSize:12.5, cursor:"pointer" }}>
+                    <input type="checkbox" checked={empSel.has(Number(id))} onChange={() => toggle(Number(id))} />
+                    <span>{n}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap", marginTop:14 }}>
+            {!prog ? (
+              <button onClick={buscar} disabled={!chip.trim() || !empSel.size} style={{ ...selR, fontWeight:800, border:"none", background:(chip.trim() && empSel.size) ? "#22c55e" : "var(--card)", color:(chip.trim() && empSel.size) ? "#fff" : "var(--tx)" }}>📶 Buscar chip</button>
+            ) : (
+              <>
+                <div style={{ flex:1, minWidth:160, height:8, borderRadius:99, background:"rgba(var(--ink),0.08)" }}><div style={{ width:(prog.tot ? prog.feitos / prog.tot * 100 : 5) + "%", height:"100%", borderRadius:99, background:"#22c55e", transition:"width .3s" }} /></div>
+                <span style={{ fontSize:12.5, fontWeight:600 }}>{prog.fase}{prog.tot ? (" · " + prog.feitos + " / " + prog.tot) : ""}</span>
+                <button onClick={() => { parar.current = true; }} style={{ ...selR, padding:"6px 12px" }}>Parar</button>
+              </>
+            )}
+            {erro && <span style={{ color:"#ef4444", fontSize:12.5 }}>{erro}</span>}
+          </div>
+        </div>
+      </Card>
+
+      {res && res.length > 0 && (
+        <Card>
+          <div style={{ padding:"16px 20px" }}>
+            <div style={{ fontWeight:800, fontSize:15, color:"#22c55e", marginBottom:12 }}>✅ Chip encontrado{res.length > 1 ? " (" + res.length + " contas)" : ""}</div>
+            {res.map((a, i) => (
+              <div key={a.accountCode + "_" + i} style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))", gap:12, padding:"12px 0", borderTop: i ? "1px solid rgba(var(--ink),0.08)" : "none" }}>
+                <div><div style={{ fontSize:11, color:"rgba(var(--ink),0.45)" }}>Conta</div><div style={{ fontWeight:700, fontFamily:"monospace" }}>{a.accountCode}</div></div>
+                <div><div style={{ fontSize:11, color:"rgba(var(--ink),0.45)" }}>Cliente</div><div style={{ fontWeight:600 }}>{a.tradeName || "—"}</div></div>
+                <div><div style={{ fontSize:11, color:"rgba(var(--ink),0.45)" }}>Filial</div><div>{empresaNome(a.companyId)}</div></div>
+                <div><div style={{ fontSize:11, color:"rgba(var(--ink),0.45)" }}>Chip (ICCID)</div><div style={{ fontFamily:"monospace" }}>{a.simCard}</div></div>
+                <div><div style={{ fontSize:11, color:"rgba(var(--ink),0.45)" }}>Operadora</div><div>{a.carrier || "—"}</div></div>
+                <div><div style={{ fontSize:11, color:"rgba(var(--ink),0.45)" }}>Situação</div><div>{a.enabled ? "Ativo" : "Desativado"}{a.connected ? " · conectado" : " · offline"}</div></div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+      {res && res.length === 0 && (
+        <Card><div style={{ padding:"16px 20px", fontSize:13.5, color:"rgba(var(--ink),0.6)" }}>❌ Chip não encontrado nas filiais varridas. Tente marcar mais filiais, ou confira os dígitos.</div></Card>
+      )}
+      {!res && !prog && <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.4)", padding:"4px 2px" }}>Cole o número do chip e escolha as filiais. Varre até achar — Amazonas é rápido; o Ceará (~2.900 contas) pode levar ~1 a 2 min se o chip estiver no fim da lista.</div>}
+    </div>
+  );
+}
+
 function RotasDesligTab({ supabaseClient }) {
   const selR = { padding:"8px 12px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:"var(--card)", color:"var(--tx)", fontSize:13, cursor:"pointer" };
   const [rotasAll, setRotasAll] = useState([]);
@@ -7564,6 +7686,7 @@ const TAB_TITLES={
   analiseEventos:"Análise de Eventos",
   conferencia:"Conferir lista",
   rotasDeslig:"Monitoramento desligado",
+  buscarChip:"Buscar chip",
   central:"Central",
   guardia:"GuardIA",
   logsOperadores:"Logs dos operadores",
@@ -7585,6 +7708,7 @@ const TAB_SUBTITLES={
   analiseEventos:"Disparos, queda de energia, bateria e comunicação — semana contra semana",
   conferencia:"Suba uma lista de clientes (ex.: CSV do servidor SIM) e confira na Segware se o monitoramento está habilitado",
   rotasDeslig:"Clientes habilitados hoje com desligamento do monitoramento no período, por rota",
+  buscarChip:"Consulta de chip (SIM) pelo ICCID — diz em qual conta da Segware o chip está cadastrado",
   central:"Tempo de atendimento, ocorrências e desempenho dos operadores",
   guardia:"Desempenho e evolução da IA (GuardIA) na central",
   logsOperadores:"O que cada operador escreveu nas ocorrências e quanto veio do Operador Bot",
@@ -7614,6 +7738,7 @@ const SIDEBAR_NAV=[
     { key:"analiseEventos", label:"Análise de Eventos", icon:"📊", accent:"#f59e0b" },
     { key:"conferencia", label:"Conferir lista", icon:"🔎", accent:"#14b8a6" },
     { key:"rotasDeslig", label:"Rotas desligadas", icon:"🔌", accent:"#f97316" },
+    { key:"buscarChip", label:"Buscar chip", icon:"📶", accent:"#22c55e" },
     { key:"equipamentos", label:"Equipamentos", icon:"📡", accent:"#f43f5e" },
   ]},
   { standalone:true, key:"relatorios", label:"Relatórios", icon:"📋" },
@@ -8213,6 +8338,7 @@ function App() {
       {aba==="analiseEventos"&&<AnaliseEventosTab clients={clients} eventosSaude={eventosSaude} supabaseClient={supabaseClient} />}
       {aba==="conferencia"&&<ConferenciaTab supabaseClient={supabaseClient} />}
       {aba==="rotasDeslig"&&<RotasDesligTab supabaseClient={supabaseClient} />}
+      {aba==="buscarChip"&&<BuscarChipTab supabaseClient={supabaseClient} />}
       {aba==="equipamentos"&&<EquipamentosTab supabaseClient={supabaseClient} usuario={usuario} />}
       {aba==="importacao"&&isAdmin&&<ImportTab onImportClients={handleImportClients} onImportDispatches={handleImportDispatches} onImportEventosSaude={handleImportEventosSaude} clients={clients} dispatches={dispatches} eventosSaude={eventosSaude} supabaseClient={supabaseClient} onRefresh={carregarDados}
         confirmLimparDesl={confirmLimparDesl} setConfirmLimparDesl={setConfirmLimparDesl} confirmTextDesl={confirmTextDesl} setConfirmTextDesl={setConfirmTextDesl} handleLimparDeslocamentos={handleLimparDeslocamentos}
