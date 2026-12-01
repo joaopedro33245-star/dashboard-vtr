@@ -220,11 +220,13 @@ export default async function handler(req, res) {
       const meses = Number(b.meses) || 2;
       const corte = Date.now() - meses * 30 * 864e5;
       const modo = b.modo || "deslig";
+      const chip = (b.chip || "").replace(/\D/g, "");
       const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
       const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
       const H = { Authorization: auth, Accept: "application/json" };
       const achados = [];
       await emLotes(contas, 12, async (c) => {
+        if (modo === "chip") { let g = null; try { const rg = await fetch(SIGMA_BASE + "/accounts/" + c.id + "/gprs", { headers: H }); if (rg.ok) g = await rg.json(); } catch {} const sc = g && g.simCard ? String(g.simCard).replace(/\D/g, "") : ""; if (chip && sc && sc.includes(chip)) achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, companyId: c.companyId, simCard: g.simCard, carrier: g.carrierName || null, connected: g.connected, enabled: c.enabled !== false }); return; }
         if (c.enabled === false) return;
         let pa = null;
         try { const rr = await fetch("https://api.segware.com.br/v2/accounts?accountCode=" + encodeURIComponent(c.accountCode), { headers: pubH }); const arr = await rr.json(); pa = (Array.isArray(arr) ? arr : []).find(a => a.id === c.id); } catch {}
