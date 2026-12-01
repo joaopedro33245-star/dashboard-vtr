@@ -6664,6 +6664,7 @@ function RotasDesligTab({ supabaseClient }) {
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
   const [rotaFiltro, setRotaFiltro] = useState("");
+  const [modo, setModo] = useState("deslig");
   const parar = useRef(false);
   const ROTAS_PORTARIA = [4095, 4096, 4109, 4111, 4120, 4140];
   const EMP_PORTARIA = [3244, 3251];
@@ -6711,7 +6712,7 @@ function RotasDesligTab({ supabaseClient }) {
       for (let tr = 0; tr < 2 && !ok; tr++) {
         try {
           if (tr) t = await pegarTok();
-          const r = await fetch("/api/contas-desabilitadas?fase=rotasChk", { method:"POST", headers:{ authorization:"Bearer " + t, "content-type":"application/json" }, body: JSON.stringify({ contas:lote, rotas, meses:Number(meses) || 2 }) });
+          const r = await fetch("/api/contas-desabilitadas?fase=rotasChk", { method:"POST", headers:{ authorization:"Bearer " + t, "content-type":"application/json" }, body: JSON.stringify({ contas:lote, rotas, meses:Number(meses) || 2, modo }) });
           const j = await r.json();
           if (j.error) throw new Error(j.error);
           if (j.achados) achados.push(...j.achados);
@@ -6729,14 +6730,15 @@ function RotasDesligTab({ supabaseClient }) {
     return res.map(a => ({ ...a, _rota:rotaDoAchado(a) }))
       .filter(a => !rotaFiltro || String(a._rota) === String(rotaFiltro))
       .filter(a => !q || String(a.tradeName || "").toLowerCase().includes(q) || String(a.accountCode || "").toLowerCase().includes(q) || rotaNome(a._rota).toLowerCase().includes(q))
-      .sort((x, y) => parseDt(y.ultimoDesligamento) - parseDt(x.ultimoDesligamento));
-  }, [res, busca, rotaFiltro, rotasAll, rotasSel]);
+      .sort((x, y) => modo === "ativos" ? String(x.tradeName || "").localeCompare(String(y.tradeName || "")) : parseDt(y.ultimoDesligamento) - parseDt(x.ultimoDesligamento));
+  }, [res, busca, rotaFiltro, rotasAll, rotasSel, modo]);
 
   const porRota = useMemo(() => { const m = {}; res.forEach(a => { const r = rotaDoAchado(a); m[r] = (m[r] || 0) + 1; }); return m; }, [res, rotasSel]);
 
   const exportCsv = () => {
-    const linhas = [["Rota", "Codigo", "Cliente", "Ultimo desligamento", "Por", "Observacao"]];
-    lista.forEach(a => linhas.push([rotaNome(a._rota), a.accountCode, a.tradeName || "", a.ultimoDesligamento || "", a.quem || "", a.observacao || ""]));
+    const cab = modo === "ativos" ? ["Rota", "Codigo", "Cliente"] : ["Rota", "Codigo", "Cliente", "Ultimo desligamento", "Por", "Observacao"];
+    const linhas = [cab];
+    lista.forEach(a => linhas.push(modo === "ativos" ? [rotaNome(a._rota), a.accountCode, a.tradeName || ""] : [rotaNome(a._rota), a.accountCode, a.tradeName || "", a.ultimoDesligamento || "", a.quem || "", a.observacao || ""]));
     const csv = linhas.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(";")).join("\n");
     const blob = new Blob(["﻿" + csv], { type:"text/csv;charset=utf-8" });
     const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = "monitoramento_desligado.csv"; a.click(); URL.revokeObjectURL(u);
@@ -6751,6 +6753,10 @@ function RotasDesligTab({ supabaseClient }) {
           <div style={{ fontWeight:700, fontSize:15, marginBottom:4 }}>📡 Monitoramento desligado por rota</div>
           <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.55)", marginBottom:14, lineHeight:1.5 }}>
             Lista os clientes que estão <b>habilitados hoje</b> mas tiveram <b>desligamento do monitoramento</b> no período escolhido, nas rotas selecionadas. Cruza a API da Segware conta a conta (rota + histórico de serviço).
+          </div>
+          <div style={{ display:"flex", gap:6, marginBottom:14, flexWrap:"wrap" }}>
+            <button onClick={() => setModo("deslig")} style={{ ...selR, padding:"6px 12px", fontSize:12, border:"none", background: modo === "deslig" ? "#0ea5e9" : "var(--card)", color: modo === "deslig" ? "#fff" : "var(--tx)" }}>Desligados no período</button>
+            <button onClick={() => setModo("ativos")} style={{ ...selR, padding:"6px 12px", fontSize:12, border:"none", background: modo === "ativos" ? "#0ea5e9" : "var(--card)", color: modo === "ativos" ? "#fff" : "var(--tx)" }}>Todos ativos da rota</button>
           </div>
           <div style={{ display:"flex", gap:20, flexWrap:"wrap" }}>
             <div style={{ flex:"1 1 320px", minWidth:280 }}>
@@ -6780,11 +6786,11 @@ function RotasDesligTab({ supabaseClient }) {
                   </label>
                 ))}
               </div>
-              <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+              {modo === "deslig" && <div style={{ display:"flex", alignItems:"center", gap:8 }}>
                 <span style={{ fontSize:13 }}>Período:</span>
                 <input type="number" min="1" max="12" value={meses} onChange={e => setMeses(e.target.value)} style={{ ...selR, width:70, cursor:"text" }} />
                 <span style={{ fontSize:13 }}>meses</span>
-              </div>
+              </div>}
             </div>
           </div>
           <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap", marginTop:14 }}>
@@ -6815,20 +6821,20 @@ function RotasDesligTab({ supabaseClient }) {
           <div className="table-scroll">
             <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12.5 }}>
               <thead><tr style={{ textAlign:"left", color:"rgba(var(--ink),0.5)" }}>
-                <th style={{ padding:"8px 12px" }}>Rota</th><th style={{ padding:"8px 12px" }}>Código</th><th style={{ padding:"8px 12px" }}>Cliente</th><th style={{ padding:"8px 12px" }}>Último desligamento</th><th style={{ padding:"8px 12px" }}>Por</th><th style={{ padding:"8px 12px" }}>Obs.</th>
+                <th style={{ padding:"8px 12px" }}>Rota</th><th style={{ padding:"8px 12px" }}>Código</th><th style={{ padding:"8px 12px" }}>Cliente</th>{modo === "deslig" && <><th style={{ padding:"8px 12px" }}>Último desligamento</th><th style={{ padding:"8px 12px" }}>Por</th><th style={{ padding:"8px 12px" }}>Obs.</th></>}
               </tr></thead>
               <tbody>
                 {lista.map((a, i) => (
                   <tr key={a.accountCode + "_" + i} style={{ borderTop:"1px solid rgba(var(--ink),0.06)" }}>
                     <td style={{ padding:"8px 12px", whiteSpace:"nowrap" }}>{rotaNome(a._rota)}</td>
                     <td style={{ padding:"8px 12px", fontFamily:"monospace" }}>{a.accountCode}</td>
-                    <td style={{ padding:"8px 12px" }}>{a.tradeName || "—"}</td>
+                    <td style={{ padding:"8px 12px" }}>{a.tradeName || "—"}</td>{modo === "deslig" && <>
                     <td style={{ padding:"8px 12px", whiteSpace:"nowrap" }}>{a.ultimoDesligamento}</td>
                     <td style={{ padding:"8px 12px" }}>{a.quem || "—"}</td>
-                    <td style={{ padding:"8px 12px", color:"rgba(var(--ink),0.5)" }}>{a.observacao || ""}</td>
+                    <td style={{ padding:"8px 12px", color:"rgba(var(--ink),0.5)" }}>{a.observacao || ""}</td></>}
                   </tr>
                 ))}
-                {lista.length === 0 && <tr><td colSpan={6} style={{ padding:16, textAlign:"center", color:"rgba(var(--ink),0.4)" }}>Nada bate com a busca.</td></tr>}
+                {lista.length === 0 && <tr><td colSpan={modo === "deslig" ? 6 : 3} style={{ padding:16, textAlign:"center", color:"rgba(var(--ink),0.4)" }}>Nada bate com a busca.</td></tr>}
               </tbody>
             </table>
           </div>
