@@ -219,6 +219,7 @@ export default async function handler(req, res) {
       const rotas = Array.isArray(b.rotas) ? b.rotas.map(Number) : [];
       const meses = Number(b.meses) || 2;
       const corte = Date.now() - meses * 30 * 864e5;
+      const modo = b.modo || "deslig";
       const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
       const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
       const H = { Authorization: auth, Accept: "application/json" };
@@ -230,6 +231,7 @@ export default async function handler(req, res) {
         if (!pa) return;
         if (rotas.length && !rotas.includes(pa.routeId) && !rotas.includes(pa.route2Id)) return;
         if (pa.enabled === false) return;
+        if (modo === "ativos") { achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, routeId: pa.routeId, route2Id: pa.route2Id, enabled: true }); return; }
         let j = {}; try { const r = await fetch(SIGMA_BASE + "/accounts/" + c.id, { headers: H }); if (!r.ok) return; j = await r.json(); } catch { return; }
         const hist = Array.isArray(j.historic) ? j.historic : [];
         let desl = null;
