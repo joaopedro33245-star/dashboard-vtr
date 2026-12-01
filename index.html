@@ -6652,6 +6652,193 @@ function EquipamentosTab({ supabaseClient, usuario }) {
   );
 }
 
+function RotasDesligTab({ supabaseClient }) {
+  const selR = { padding:"8px 12px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:"var(--card)", color:"var(--tx)", fontSize:13, cursor:"pointer" };
+  const [rotasAll, setRotasAll] = useState([]);
+  const [rotasSel, setRotasSel] = useState(new Set());
+  const [empSel, setEmpSel] = useState(new Set([3244, 3251]));
+  const [meses, setMeses] = useState(2);
+  const [buscaRota, setBuscaRota] = useState("");
+  const [prog, setProg] = useState(null);
+  const [res, setRes] = useState([]);
+  const [erro, setErro] = useState("");
+  const [busca, setBusca] = useState("");
+  const [rotaFiltro, setRotaFiltro] = useState("");
+  const parar = useRef(false);
+  const ROTAS_PORTARIA = [4095, 4096, 4109, 4111, 4120, 4140];
+  const EMP_PORTARIA = [3244, 3251];
+
+  useEffect(() => { (async () => {
+    try {
+      const { data } = await supabaseClient.auth.getSession();
+      const tok = data && data.session && data.session.access_token;
+      const r = await fetch("/api/segware-sync?explorar=" + encodeURIComponent("/v1/routes"), { headers:{ authorization:"Bearer " + tok } });
+      const j = await r.json(); let arr = []; try { arr = JSON.parse(j.corpo || "[]"); } catch (e) {}
+      arr = (Array.isArray(arr) ? arr : []).filter(x => x && x.id).sort((a, b) => String(a.description || "").localeCompare(String(b.description || "")));
+      setRotasAll(arr);
+    } catch (e) {}
+  })(); }, []);
+
+  const rotaNome = id => { const r = rotasAll.find(x => x.id === id); return r ? r.description : ("rota " + id); };
+  const toggle = (set, setSet, v) => { const n = new Set(set); n.has(v) ? n.delete(v) : n.add(v); setSet(n); };
+  const usarPreset = () => { setRotasSel(new Set(ROTAS_PORTARIA)); setEmpSel(new Set(EMP_PORTARIA)); };
+  const rotaDoAchado = a => rotasSel.has(a.routeId) ? a.routeId : (rotasSel.has(a.route2Id) ? a.route2Id : a.routeId);
+  const parseDt = s => { if (!s) return 0; const p = s.split(" "); const d = (p[0] || "").split("/"); return Number((d[2] || "") + (d[1] || "") + (d[0] || "") + (p[1] || "").replace(":", "")) || 0; };
+
+  async function pegarTok() { const { data } = await supabaseClient.auth.getSession(); return data && data.session && data.session.access_token; }
+
+  async function buscar() {
+    setErro(""); setRes([]); setRotaFiltro(""); parar.current = false;
+    const rotas = [...rotasSel]; const emps = [...empSel];
+    if (!rotas.length) { setErro("Escolha ao menos uma rota."); return; }
+    if (!emps.length) { setErro("Escolha ao menos uma filial para varrer."); return; }
+    setProg({ fase:"Carregando contas", feitos:0, tot:0 });
+    let t = await pegarTok();
+    let contas = [];
+    for (const cid of emps) {
+      try {
+        const r = await fetch("/api/contas-desabilitadas?fase=contas&companyId=" + cid, { headers:{ authorization:"Bearer " + t } });
+        const j = await r.json(); const arr = Array.isArray(j) ? j : (j.contas || j.accounts || j.data || []);
+        contas = contas.concat(Array.isArray(arr) ? arr : []);
+      } catch (e) { setErro("Falha ao listar contas da filial " + cid + ": " + e.message); setProg(null); return; }
+      if (parar.current) { setProg(null); return; }
+    }
+    if (!contas.length) { setErro("Nenhuma conta encontrada nas filiais escolhidas."); setProg(null); return; }
+    const B = 150; const achados = [];
+    setProg({ fase:"Varrendo contas", feitos:0, tot:contas.length });
+    for (let i = 0; i < contas.length && !parar.current; i += B) {
+      const lote = contas.slice(i, i + B); let ok = false;
+      for (let tr = 0; tr < 2 && !ok; tr++) {
+        try {
+          if (tr) t = await pegarTok();
+          const r = await fetch("/api/contas-desabilitadas?fase=rotasChk", { method:"POST", headers:{ authorization:"Bearer " + t, "content-type":"application/json" }, body: JSON.stringify({ contas:lote, rotas, meses:Number(meses) || 2 }) });
+          const j = await r.json();
+          if (j.error) throw new Error(j.error);
+          if (j.achados) achados.push(...j.achados);
+          ok = true;
+        } catch (e) { if (tr === 1) setErro("Erro ao varrer: " + e.message); }
+      }
+      setProg({ fase:"Varrendo contas", feitos:Math.min(i + B, contas.length), tot:contas.length });
+      setRes(achados.slice());
+    }
+    setProg(null);
+  }
+
+  const lista = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return res.map(a => ({ ...a, _rota:rotaDoAchado(a) }))
+      .filter(a => !rotaFiltro || String(a._rota) === String(rotaFiltro))
+      .filter(a => !q || String(a.tradeName || "").toLowerCase().includes(q) || String(a.accountCode || "").toLowerCase().includes(q) || rotaNome(a._rota).toLowerCase().includes(q))
+      .sort((x, y) => parseDt(y.ultimoDesligamento) - parseDt(x.ultimoDesligamento));
+  }, [res, busca, rotaFiltro, rotasAll, rotasSel]);
+
+  const porRota = useMemo(() => { const m = {}; res.forEach(a => { const r = rotaDoAchado(a); m[r] = (m[r] || 0) + 1; }); return m; }, [res, rotasSel]);
+
+  const exportCsv = () => {
+    const linhas = [["Rota", "Codigo", "Cliente", "Ultimo desligamento", "Por", "Observacao"]];
+    lista.forEach(a => linhas.push([rotaNome(a._rota), a.accountCode, a.tradeName || "", a.ultimoDesligamento || "", a.quem || "", a.observacao || ""]));
+    const csv = linhas.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(";")).join("\n");
+    const blob = new Blob(["﻿" + csv], { type:"text/csv;charset=utf-8" });
+    const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = "monitoramento_desligado.csv"; a.click(); URL.revokeObjectURL(u);
+  };
+
+  const rotasFiltradas = rotasAll.filter(r => !buscaRota.trim() || String(r.description || "").toLowerCase().includes(buscaRota.trim().toLowerCase()) || rotasSel.has(r.id));
+
+  return (
+    <div>
+      <Card style={{ marginBottom:16 }}>
+        <div style={{ padding:"16px 20px" }}>
+          <div style={{ fontWeight:700, fontSize:15, marginBottom:4 }}>📡 Monitoramento desligado por rota</div>
+          <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.55)", marginBottom:14, lineHeight:1.5 }}>
+            Lista os clientes que estão <b>habilitados hoje</b> mas tiveram <b>desligamento do monitoramento</b> no período escolhido, nas rotas selecionadas. Cruza a API da Segware conta a conta (rota + histórico de serviço).
+          </div>
+          <div style={{ display:"flex", gap:20, flexWrap:"wrap" }}>
+            <div style={{ flex:"1 1 320px", minWidth:280 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6, flexWrap:"wrap" }}>
+                <span style={{ fontWeight:700, fontSize:13 }}>Rotas</span>
+                <button onClick={usarPreset} style={{ ...selR, padding:"4px 10px", fontSize:11.5 }}>As 6 rotas da portaria</button>
+                {rotasSel.size > 0 && <button onClick={() => setRotasSel(new Set())} style={{ ...selR, padding:"4px 10px", fontSize:11.5 }}>Limpar ({rotasSel.size})</button>}
+              </div>
+              <input value={buscaRota} onChange={e => setBuscaRota(e.target.value)} placeholder="Filtrar rota..." style={{ ...selR, width:"100%", cursor:"text", marginBottom:6 }} />
+              <div style={{ maxHeight:190, overflowY:"auto", border:"1px solid rgba(var(--ink),0.1)", borderRadius:9, padding:"4px 2px" }}>
+                {rotasFiltradas.map(r => (
+                  <label key={r.id} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 8px", fontSize:12.5, cursor:"pointer", borderRadius:6 }}>
+                    <input type="checkbox" checked={rotasSel.has(r.id)} onChange={() => toggle(rotasSel, setRotasSel, r.id)} />
+                    <span>{r.description} <span style={{ color:"rgba(var(--ink),0.35)" }}>#{r.id}</span></span>
+                  </label>
+                ))}
+                {rotasAll.length === 0 && <div style={{ padding:10, fontSize:12, color:"rgba(var(--ink),0.4)" }}>Carregando rotas...</div>}
+              </div>
+            </div>
+            <div style={{ flex:"1 1 240px", minWidth:230 }}>
+              <div style={{ fontWeight:700, fontSize:13, marginBottom:6 }}>Filiais a varrer</div>
+              <div style={{ border:"1px solid rgba(var(--ink),0.1)", borderRadius:9, padding:"4px 2px", marginBottom:12, maxHeight:150, overflowY:"auto" }}>
+                {Object.entries(EMPRESAS_SEGWARE).map(([id, n]) => (
+                  <label key={id} style={{ display:"flex", alignItems:"center", gap:8, padding:"4px 8px", fontSize:12.5, cursor:"pointer" }}>
+                    <input type="checkbox" checked={empSel.has(Number(id))} onChange={() => toggle(empSel, setEmpSel, Number(id))} />
+                    <span>{n}</span>
+                  </label>
+                ))}
+              </div>
+              <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                <span style={{ fontSize:13 }}>Período:</span>
+                <input type="number" min="1" max="12" value={meses} onChange={e => setMeses(e.target.value)} style={{ ...selR, width:70, cursor:"text" }} />
+                <span style={{ fontSize:13 }}>meses</span>
+              </div>
+            </div>
+          </div>
+          <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap", marginTop:14 }}>
+            {!prog ? (
+              <button onClick={buscar} disabled={!rotasSel.size || !empSel.size} style={{ ...selR, fontWeight:800, border:"none", background:(rotasSel.size && empSel.size) ? "#0ea5e9" : "var(--card)", color:(rotasSel.size && empSel.size) ? "#fff" : "var(--tx)" }}>🔎 Buscar</button>
+            ) : (
+              <>
+                <div style={{ flex:1, minWidth:160, height:8, borderRadius:99, background:"rgba(var(--ink),0.08)" }}><div style={{ width:(prog.tot ? prog.feitos / prog.tot * 100 : 5) + "%", height:"100%", borderRadius:99, background:"#0ea5e9", transition:"width .3s" }} /></div>
+                <span style={{ fontSize:12.5, fontWeight:600 }}>{prog.fase}{prog.tot ? (" · " + prog.feitos + " / " + prog.tot) : ""}</span>
+                <button onClick={() => { parar.current = true; }} style={{ ...selR, padding:"6px 12px" }}>Parar</button>
+              </>
+            )}
+            {res.length > 0 && !prog && <button onClick={exportCsv} style={{ ...selR }}>⬇️ Exportar CSV</button>}
+            {erro && <span style={{ color:"#ef4444", fontSize:12.5 }}>{erro}</span>}
+          </div>
+        </div>
+      </Card>
+      {res.length > 0 && (
+        <Card>
+          <div style={{ padding:"14px 20px", display:"flex", gap:8, alignItems:"center", flexWrap:"wrap", borderBottom:"1px solid rgba(var(--ink),0.06)" }}>
+            <span style={{ fontWeight:800, fontSize:15 }}>{res.length} cliente{res.length > 1 ? "s" : ""}</span>
+            <button onClick={() => setRotaFiltro("")} style={{ ...selR, padding:"4px 10px", fontSize:11.5, border:"none", background: rotaFiltro ? "var(--card)" : "#0ea5e9", color: rotaFiltro ? "var(--tx)" : "#fff" }}>Todas</button>
+            {Object.keys(porRota).sort((a, b) => porRota[b] - porRota[a]).map(rid => (
+              <button key={rid} onClick={() => setRotaFiltro(rid)} style={{ ...selR, padding:"4px 10px", fontSize:11.5, border:"none", background:String(rotaFiltro) === String(rid) ? "#0ea5e9" : "var(--card)", color:String(rotaFiltro) === String(rid) ? "#fff" : "var(--tx)" }}>{rotaNome(Number(rid))} · {porRota[rid]}</button>
+            ))}
+            <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar cliente / código..." style={{ ...selR, cursor:"text", marginLeft:"auto", minWidth:200 }} />
+          </div>
+          <div className="table-scroll">
+            <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12.5 }}>
+              <thead><tr style={{ textAlign:"left", color:"rgba(var(--ink),0.5)" }}>
+                <th style={{ padding:"8px 12px" }}>Rota</th><th style={{ padding:"8px 12px" }}>Código</th><th style={{ padding:"8px 12px" }}>Cliente</th><th style={{ padding:"8px 12px" }}>Último desligamento</th><th style={{ padding:"8px 12px" }}>Por</th><th style={{ padding:"8px 12px" }}>Obs.</th>
+              </tr></thead>
+              <tbody>
+                {lista.map((a, i) => (
+                  <tr key={a.accountCode + "_" + i} style={{ borderTop:"1px solid rgba(var(--ink),0.06)" }}>
+                    <td style={{ padding:"8px 12px", whiteSpace:"nowrap" }}>{rotaNome(a._rota)}</td>
+                    <td style={{ padding:"8px 12px", fontFamily:"monospace" }}>{a.accountCode}</td>
+                    <td style={{ padding:"8px 12px" }}>{a.tradeName || "—"}</td>
+                    <td style={{ padding:"8px 12px", whiteSpace:"nowrap" }}>{a.ultimoDesligamento}</td>
+                    <td style={{ padding:"8px 12px" }}>{a.quem || "—"}</td>
+                    <td style={{ padding:"8px 12px", color:"rgba(var(--ink),0.5)" }}>{a.observacao || ""}</td>
+                  </tr>
+                ))}
+                {lista.length === 0 && <tr><td colSpan={6} style={{ padding:16, textAlign:"center", color:"rgba(var(--ink),0.4)" }}>Nada bate com a busca.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+      {!res.length && !prog && <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.4)", padding:"4px 2px" }}>Escolha as rotas e as filiais e clique em Buscar. Amazonas responde em segundos; o Ceará tem ~2.900 contas e leva ~1 a 2 min.</div>}
+    </div>
+  );
+}
+
 function ConferenciaTab({ supabaseClient }) {
   const [clientes, setClientes] = useState([]); const [origem, setOrigem] = useState("");
   const [texto, setTexto] = useState(""); const [empresa, setEmpresa] = useState("");
@@ -7369,6 +7556,7 @@ const TAB_TITLES={
   saudeCliente:"Saúde do Cliente",
   analiseEventos:"Análise de Eventos",
   conferencia:"Conferir lista",
+  rotasDeslig:"Monitoramento desligado",
   central:"Central",
   guardia:"GuardIA",
   logsOperadores:"Logs dos operadores",
@@ -7389,6 +7577,7 @@ const TAB_SUBTITLES={
   saudeCliente:"Disparos, queda de energia, bateria, comunicação e clientes sem armar",
   analiseEventos:"Disparos, queda de energia, bateria e comunicação — semana contra semana",
   conferencia:"Suba uma lista de clientes (ex.: CSV do servidor SIM) e confira na Segware se o monitoramento está habilitado",
+  rotasDeslig:"Clientes habilitados hoje com desligamento do monitoramento no período, por rota",
   central:"Tempo de atendimento, ocorrências e desempenho dos operadores",
   guardia:"Desempenho e evolução da IA (GuardIA) na central",
   logsOperadores:"O que cada operador escreveu nas ocorrências e quanto veio do Operador Bot",
@@ -7417,6 +7606,7 @@ const SIDEBAR_NAV=[
     { key:"saudeCliente", label:"Saúde do Cliente", icon:"💚", accent:"#ef4444" },
     { key:"analiseEventos", label:"Análise de Eventos", icon:"📊", accent:"#f59e0b" },
     { key:"conferencia", label:"Conferir lista", icon:"🔎", accent:"#14b8a6" },
+    { key:"rotasDeslig", label:"Rotas desligadas", icon:"🔌", accent:"#f97316" },
     { key:"equipamentos", label:"Equipamentos", icon:"📡", accent:"#f43f5e" },
   ]},
   { standalone:true, key:"relatorios", label:"Relatórios", icon:"📋" },
@@ -8015,6 +8205,7 @@ function App() {
       {aba==="logsOperadores"&&<LogsOperadoresTab supabaseClient={supabaseClient} />}
       {aba==="analiseEventos"&&<AnaliseEventosTab clients={clients} eventosSaude={eventosSaude} supabaseClient={supabaseClient} />}
       {aba==="conferencia"&&<ConferenciaTab supabaseClient={supabaseClient} />}
+      {aba==="rotasDeslig"&&<RotasDesligTab supabaseClient={supabaseClient} />}
       {aba==="equipamentos"&&<EquipamentosTab supabaseClient={supabaseClient} usuario={usuario} />}
       {aba==="importacao"&&isAdmin&&<ImportTab onImportClients={handleImportClients} onImportDispatches={handleImportDispatches} onImportEventosSaude={handleImportEventosSaude} clients={clients} dispatches={dispatches} eventosSaude={eventosSaude} supabaseClient={supabaseClient} onRefresh={carregarDados}
         confirmLimparDesl={confirmLimparDesl} setConfirmLimparDesl={setConfirmLimparDesl} confirmTextDesl={confirmTextDesl} setConfirmTextDesl={setConfirmTextDesl} handleLimparDeslocamentos={handleLimparDeslocamentos}
