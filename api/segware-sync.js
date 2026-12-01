@@ -218,6 +218,32 @@ export default async function handler(req, res) {
     } catch (e) { return res.status(500).json({ error: e.message }); }
   }
 
+  // contagem de clientes por rota (lado servidor: busca tudo de uma vez e agrupa por routeId/route2Id)
+  if (req.query.contarRotas) {
+    const tk = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
+    const H = { Authorization: tk.startsWith("Bearer ") ? tk : "Bearer " + tk, Accept: "application/json" };
+    try {
+      const [rr, ra] = await Promise.all([
+        fetch("https://api.segware.com.br/v1/routes", { headers: H }),
+        fetch("https://api.segware.com.br/v2/accounts", { headers: H }),
+      ]);
+      const rotas = await rr.json();
+      const contas = await ra.json();
+      const nomeDe = {};
+      (Array.isArray(rotas) ? rotas : []).forEach(r => { nomeDe[r.id] = r.description; });
+      const prim = {}, sec = {}, ativ = {};
+      (Array.isArray(contas) ? contas : []).forEach(a => {
+        const on = a.enabled !== false;
+        if (a.routeId != null) { prim[a.routeId] = (prim[a.routeId] || 0) + 1; if (on) ativ[a.routeId] = (ativ[a.routeId] || 0) + 1; }
+        if (a.route2Id != null) { sec[a.route2Id] = (sec[a.route2Id] || 0) + 1; }
+      });
+      const ids = new Set([...Object.keys(prim), ...Object.keys(sec)]);
+      const out = [...ids].map(id => ({ id: Number(id), nome: nomeDe[id] || null, principais: prim[id] || 0, principaisAtivas: ativ[id] || 0, secundarias: sec[id] || 0 }))
+        .sort((a, b) => b.principais - a.principais);
+      return res.status(200).json({ totalContas: Array.isArray(contas) ? contas.length : 0, rotas: out });
+    } catch (e) { return res.status(500).json({ error: e.message }); }
+  }
+
   // status de conexão dos equipamentos (precisa de sessão de USUÁRIO do Sigma; o token de integração dá 500 aqui)
   if (req.query.equip) {
     const email = (process.env.SIGMA_EMAIL || "").trim(), senha = process.env.SIGMA_PASS || "";
