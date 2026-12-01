@@ -178,6 +178,39 @@ export default async function handler(req, res) {
       return res.status(200).json({ status: r.status, total: t.length, de, corpo: t.slice(de, de + 100000) });
     }
 
+    // alvo: contas das rotas X, HABILITADAS hoje, com desligamento do monitoramento (serv. 17) nos últimos N meses
+    if (fase === "rotasAlvo") {
+      const rotas = String(req.query.rotas || "").split(",").map(Number).filter(Boolean);
+      const meses = Number(req.query.meses) || 2;
+      const corte = Date.now() - meses * 30 * 864e5;
+      if (!rotas.length) return res.status(400).json({ error: "Informe rotas (csv de ids)" });
+      const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
+      const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
+      let contas;
+      try { const rr = await fetch("https://api.segware.com.br/v2/accounts", { headers: pubH }); contas = await rr.json(); }
+      catch (e) { return res.status(504).json({ error: "Falha ao listar contas na Segware: " + e.message }); }
+      if (!Array.isArray(contas)) return res.status(502).json({ error: "Resposta inesperada de /v2/accounts" });
+      const alvo = contas.filter(a => (rotas.includes(a.routeId) || rotas.includes(a.route2Id)) && a.enabled !== false);
+      const H = { Authorization: auth, Accept: "application/json" };
+      const achados = [];
+      await emLotes(alvo, 10, async (a) => {
+        const r = await fetch(SIGMA_BASE + "/accounts/" + a.id, { headers: H });
+        if (!r.ok) return;
+        let j = {}; try { j = await r.json(); } catch { return; }
+        const hist = Array.isArray(j.historic) ? j.historic : [];
+        let desl = null;
+        for (const h of hist) {
+          if (h.service !== 17 || h.status !== false) continue;
+          if (!h.changeDate || h.changeDate < corte) continue;
+          if (!desl || h.changeDate > desl.ts) { const p = PARTES(h.changeDate); desl = { ts: h.changeDate, quando: `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`, quem: h.personName || null, obs: h.observation || null }; }
+        }
+        if (!desl) return;
+        achados.push({ accountCode: a.accountCode, tradeName: a.tradeName, companyId: a.companyId, routeId: a.routeId, route2Id: a.route2Id, ultimoDesligamento: desl.quando, quem: desl.quem, observacao: desl.obs });
+      });
+      achados.sort((x, y) => (x.ultimoDesligamento < y.ultimoDesligamento ? 1 : -1));
+      return res.status(200).json({ rotas, totalContas: contas.length, naRotaHabilitadas: alvo.length, achados });
+    }
+
     return res.status(400).json({ error: "Use fase=contas ou fase=hist" });
   } catch (e) { return res.status(500).json({ error: e.message }); }
 }
