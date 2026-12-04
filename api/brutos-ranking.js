@@ -26,7 +26,7 @@ export default async function handler(req,res){
   const wins=[]; for(let t=t0;t<t1;t+=STEP){ wins.push([new Date(t).toISOString(), new Date(Math.min(t+STEP,t1)).toISOString()]); }
   const cnt={};
   async function win(a,b){ const r=await fetch("https://api.segware.com.br/v1/events?startDate="+a+"&endDate="+b+"&companyId="+companyId+"&eventCode="+eventCode,{headers:{Authorization:auth,Accept:"application/json"}}); if(!r.ok) throw new Error("ev "+r.status); const j=await r.json(); if(Array.isArray(j)) for(const e of j){ const k=e.accountId; if(k!=null) cnt[k]=(cnt[k]||0)+1; } }
-  try{ for(let i=0;i<wins.length;i+=8){ await Promise.all(wins.slice(i,i+8).map(w=>win(w[0],w[1]))); } }catch(e){ return res.status(502).json({error:"events: "+String(e.message)}); }
+  try{ for(let i=0;i<wins.length;i+=18){ await Promise.all(wins.slice(i,i+18).map(w=>win(w[0],w[1]))); } }catch(e){ return res.status(502).json({error:"events: "+String(e.message)}); }
   const filial=MAP[companyId]||companyId;
   let rank=Object.keys(cnt).map(aid=>({aid, qtd:cnt[aid]})).sort((x,y)=>y.qtd-x.qtd).slice(0,50);
   const rows=rank.map(r=>({ chave:companyId+"|"+mes+"|"+r.aid, company_id:companyId, filial, mes, codigo_cliente:(nm[r.aid]&&nm[r.aid].code)||String(r.aid), nome_cliente:(nm[r.aid]&&nm[r.aid].name)||"", qtd:r.qtd, updated_at:new Date().toISOString() }));
