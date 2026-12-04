@@ -4,6 +4,8 @@ const MAP={3244:"SERVIS CEAR\u00c1",3247:"SECOPI PIAU\u00cd",3249:"SERVIS MARANH
 async function authed(req){
   const url=(process.env.SUPABASE_URL||"").replace(/\/$/,""), anon=process.env.SUPABASE_ANON;
   if(!url||!anon) return false;
+  const sk=req.headers["x-sync-key"];
+  if(sk){ try{ const r=await fetch(url+"/rest/v1/rpc/segware_chave_ok",{method:"POST",headers:{apikey:anon,Authorization:"Bearer "+anon,"Content-Type":"application/json"},body:JSON.stringify({k:String(sk)})}); return r.ok && (await r.json())===true; }catch(e){ return false; } }
   const tok=String(req.headers.authorization||"").replace(/^Bearer /,"");
   if(!tok) return false;
   try{ const r=await fetch(url+"/auth/v1/user",{headers:{apikey:anon,Authorization:"Bearer "+tok}}); return r.ok; }catch(e){ return false; }
