@@ -7522,6 +7522,8 @@ function EvolucaoSaudeTab({ eventosSaude }) {
   const [modo, setModo] = useState("mes");
   const ref = useRef(null); const inst = useRef(null);
   const [brutos,setBrutos]=useState([]);
+  const [rankRows,setRankRows]=useState([]);
+  useEffect(()=>{ try{ window._supabaseClient.from("brutos_ranking").select("filial,mes,nome_cliente,qtd").then(function(r){ setRankRows(r.data||[]); }); }catch(e){} }, []);
   useEffect(()=>{ try{ window._supabaseClient.from("eventos_brutos").select("filial,semana,qtd_bruto").then(function(r){ setBrutos(r.data||[]); }); }catch(e){} }, []);
   function brutoMes(mk){
     const rows=(brutos||[]).filter(r=>String(r.semana||"").slice(0,7)===mk && (filialSel==="Todas"||r.filial===filialSel));
@@ -7587,6 +7589,25 @@ function EvolucaoSaudeTab({ eventosSaude }) {
           ); })}
         </div>
       </div>
+      {(function(){
+        var rr=(rankRows||[]).filter(function(r){ return filialSel==="Todas" || r.filial===filialSel; });
+        var ms=Array.from(new Set(rr.map(function(r){return r.mes;}))).sort(); var mSel=ms[ms.length-1];
+        rr=rr.filter(function(r){return r.mes===mSel;}).sort(function(a,b){return b.qtd-a.qtd;}).slice(0,12);
+        var mLbl=mSel?((MESES_PT[(+mSel.split("-")[1])-1]||"")+"/"+mSel.split("-")[0]):"—";
+        return (
+          <div style={{...card, marginBottom:18}}>
+            <div style={{fontSize:13,fontWeight:700,color:"var(--tx)",marginBottom:4}}>🔊 Campeões de ruído — {mLbl}</div>
+            <div style={{fontSize:11,color:"rgba(var(--ink),0.45)",marginBottom:12}}>Clientes que mais geram sinal cru (sensor em loop). Atacar a causa derruba o volume.</div>
+            {rr.length? rr.map(function(r,i){ return (
+              <div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"6px 0",borderTop:i?"1px solid rgba(var(--ink),0.06)":"none"}}>
+                <div style={{width:22,fontWeight:700,color:"rgba(var(--ink),0.4)",fontSize:12}}>{i+1}</div>
+                <div style={{flex:1,fontSize:13,color:"var(--tx)"}}>{r.nome_cliente||"(sem nome)"}</div>
+                <div style={{fontWeight:700,color:"#f43f5e",fontSize:14}}>{Number(r.qtd).toLocaleString("pt-BR")}</div>
+              </div>
+            ); }) : <div style={{color:"rgba(var(--ink),0.4)",fontSize:12}}>Sem ranking para esta filial ainda.</div>}
+          </div>
+        );
+      })()}
       <div style={{...card, overflowX:"auto"}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
           <thead>
