@@ -18,7 +18,7 @@ export default async function handler(req,res){
   // mapa de contas id->{code,name}
   const nm={}; let pg=0; let accTotal=0;
   try{
-    while(pg<60){ const r=await fetch("https://api.segware.com.br/v2/accounts?companyId="+companyId+"&page="+pg+"&size=1000",{headers:{Authorization:auth,Accept:"application/json"}}); if(!r.ok) break; const j=await r.json(); const arr=Array.isArray(j)?j:(j.content||j.data||[]); for(const a of arr){ nm[a.id]={code:a.accountCode||a.code||String(a.id), name:a.name||a.fantasyName||a.tradeName||a.companyName||""}; } accTotal+=arr.length; if(arr.length<1000) break; pg++; }
+    while(pg<60){ const r=await fetch("https://api.segware.com.br/v2/accounts?companyId="+companyId+"&page="+pg+"&size=20000",{headers:{Authorization:auth,Accept:"application/json"}}); if(!r.ok) break; const j=await r.json(); const arr=Array.isArray(j)?j:(j.content||j.data||[]); for(const a of arr){ nm[a.id]={code:a.accountCode||a.code||String(a.id), name:a.name||a.fantasyName||a.tradeName||a.companyName||""}; } accTotal+=arr.length; if(arr.length<20000) break; pg++; }
   }catch(e){ return res.status(502).json({error:"accounts: "+String(e.message)}); }
   if(req.query.debug){ const ks=Object.keys(nm).slice(0,3); return res.status(200).json({accTotal, sample:ks.map(k=>({id:k, ...nm[k]}))}); }
   // contagem por accountId
