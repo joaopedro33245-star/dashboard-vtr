@@ -7521,6 +7521,14 @@ function EvolucaoSaudeTab({ eventosSaude }) {
   const [filialSel, setFilialSel] = useState("Todas");
   const [modo, setModo] = useState("mes");
   const ref = useRef(null); const inst = useRef(null);
+  const [brutos,setBrutos]=useState([]);
+  useEffect(()=>{ try{ window._supabaseClient.from("eventos_brutos").select("filial,semana,qtd_bruto").then(function(r){ setBrutos(r.data||[]); }); }catch(e){} }, []);
+  function brutoMes(mk){
+    const rows=(brutos||[]).filter(r=>String(r.semana||"").slice(0,7)===mk && (filialSel==="Todas"||r.filial===filialSel));
+    let v=rows.reduce((s,r)=>s+(Number(r.qtd_bruto)||0),0);
+    if(modo==="semana"){ const d=dados.porMes[mk]; v=Math.round(v/Math.max(1,d?d.semanas.size:1)); }
+    return v;
+  }
   const TIPOS = ["Disparos","Queda de energia","Falha de bateria","Falha de comunicação"];
   const CORES = { "Disparos":"#ef4444","Queda de energia":"#f59e0b","Falha de bateria":"#8b5cf6","Falha de comunicação":"#3b82f6" };
   function tipoDe(ev){ const e=String(ev||"").toUpperCase(); if(e.indexOf("DISPARO")>=0)return"Disparos"; if(e.indexOf("ENERGIA")>=0)return"Queda de energia"; if(e.indexOf("BATERIA")>=0)return"Falha de bateria"; if(e.indexOf("COMUNICA")>=0)return"Falha de comunicação"; return null; }
@@ -7565,6 +7573,19 @@ function EvolucaoSaudeTab({ eventosSaude }) {
       </div>
       <div style={{...card, height:360, marginBottom:18}}>
         {dados.meses.length ? <canvas ref={ref}></canvas> : <div style={{color:"rgba(var(--ink),0.4)",textAlign:"center",paddingTop:120}}>Sem dados de Saúde do Cliente carregados.</div>}
+      </div>
+      <div style={{...card, marginBottom:18}}>
+        <div style={{fontSize:13,fontWeight:700,color:"var(--tx)",marginBottom:4}}>📡 Sinais recebidos (bruto) — volume real na central</div>
+        <div style={{fontSize:11,color:"rgba(var(--ink),0.45)",marginBottom:12}}>Todos os sinais ALARME que chegaram, antes do Segware agrupar em ocorrência. É o volume de trabalho real da equipe.</div>
+        <div style={{display:"flex",gap:14,flexWrap:"wrap"}}>
+          {dados.meses.map(mk=>{ const bru=brutoMes(mk); const real=valor(mk,"Disparos"); return (
+            <div key={mk} style={{border:"1px solid rgba(var(--ink),0.1)",borderRadius:12,padding:"12px 18px",minWidth:170}}>
+              <div style={{fontSize:11,color:"rgba(var(--ink),0.5)",textTransform:"uppercase",letterSpacing:0.5}}>{lblMes(mk)}</div>
+              <div style={{fontSize:26,fontWeight:800,color:"#f43f5e",lineHeight:1.1}}>{bru.toLocaleString("pt-BR")}</div>
+              <div style={{fontSize:11,color:"rgba(var(--ink),0.55)"}}>sinais · {real.toLocaleString("pt-BR")} disparos reais</div>
+            </div>
+          ); })}
+        </div>
       </div>
       <div style={{...card, overflowX:"auto"}}>
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
