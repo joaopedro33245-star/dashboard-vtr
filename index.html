@@ -7517,6 +7517,79 @@ function AnaliseEventosTab({ clients, eventosSaude, supabaseClient }) {
   );
 }
 
+function EvolucaoSaudeTab({ eventosSaude }) {
+  const [filialSel, setFilialSel] = useState("Todas");
+  const [modo, setModo] = useState("mes");
+  const ref = useRef(null); const inst = useRef(null);
+  const TIPOS = ["Disparos","Queda de energia","Falha de bateria","Falha de comunicação"];
+  const CORES = { "Disparos":"#ef4444","Queda de energia":"#f59e0b","Falha de bateria":"#8b5cf6","Falha de comunicação":"#3b82f6" };
+  function tipoDe(ev){ const e=String(ev||"").toUpperCase(); if(e.indexOf("DISPARO")>=0)return"Disparos"; if(e.indexOf("ENERGIA")>=0)return"Queda de energia"; if(e.indexOf("BATERIA")>=0)return"Falha de bateria"; if(e.indexOf("COMUNICA")>=0)return"Falha de comunicação"; return null; }
+  const filiais = useMemo(()=>["Todas", ...Array.from(new Set((eventosSaude||[]).map(e=>e.filial).filter(Boolean))).sort()], [eventosSaude]);
+  const dados = useMemo(()=>{
+    const base = filialSel==="Todas" ? (eventosSaude||[]) : (eventosSaude||[]).filter(e=>e.filial===filialSel);
+    const porMes = {};
+    for(const e of base){
+      const tp=tipoDe(e.evento); if(!tp) continue;
+      const dt=parseDataHora(e.data_hora); if(!dt) continue;
+      const mk=getMonthKey(dt); if(!mk) continue;
+      if(!porMes[mk]) porMes[mk]={tipos:{}, semanas:new Set()};
+      porMes[mk].tipos[tp]=(porMes[mk].tipos[tp]||0)+(Number(e.qtd)||0);
+      const sem=String(e.segware_chave||"").split("|").pop(); if(sem) porMes[mk].semanas.add(sem);
+    }
+    return { meses: Object.keys(porMes).sort(), porMes };
+  }, [eventosSaude, filialSel]);
+  function valor(mk, tp){ const d=dados.porMes[mk]; if(!d) return 0; const v=d.tipos[tp]||0; return modo==="semana" ? Math.round(v/Math.max(1,d.semanas.size)) : v; }
+  function lblMes(mk){ const p=mk.split("-"); return (MESES_PT[(+p[1])-1]||p[1])+"/"+p[0]; }
+  useEffect(()=>{
+    if(!ref.current) return;
+    if(inst.current){ inst.current.destroy(); inst.current=null; }
+    if(!dados.meses.length) return;
+    const labels=dados.meses.map(lblMes);
+    const datasets=TIPOS.map(tp=>({ label:tp, data:dados.meses.map(mk=>valor(mk,tp)), borderColor:CORES[tp], backgroundColor:CORES[tp]+"33", borderWidth:2, tension:0.3, pointRadius:3, fill:false }));
+    inst.current=new Chart(ref.current,{ type:"line", data:{labels,datasets}, options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{labels:{color:"var(--tx)",font:{size:11}}}, tooltip:{backgroundColor:"var(--pop)",titleColor:"var(--tx)",bodyColor:"rgba(var(--ink),0.65)",borderColor:"rgba(var(--ink),0.12)",borderWidth:1,padding:10} }, scales:{ x:{grid:{color:"rgba(var(--ink),0.04)"},ticks:{color:"rgba(var(--ink),0.45)",font:{size:10}}}, y:{grid:{color:"rgba(var(--ink),0.06)"},ticks:{color:"rgba(var(--ink),0.45)",font:{size:10}}} } } });
+    return ()=>{ if(inst.current){ inst.current.destroy(); inst.current=null; } };
+  }, [dados, modo]);
+  const card={ background:"var(--pop)", border:"1px solid rgba(var(--ink),0.08)", borderRadius:14, padding:18 };
+  const btn=(on)=>({ padding:"7px 14px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:on?"var(--tx)":"transparent", color:on?"var(--pop)":"var(--tx)", fontSize:12, fontWeight:600, cursor:"pointer" });
+  return (
+    <div>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:16}}>
+        <select value={filialSel} onChange={e=>setFilialSel(e.target.value)} style={{padding:"8px 12px",borderRadius:9,border:"1px solid rgba(var(--ink),0.12)",background:"var(--pop)",color:"var(--tx)",fontSize:13}}>
+          {filiais.map(f=><option key={f} value={f}>{f}</option>)}
+        </select>
+        <div style={{display:"flex",gap:6}}>
+          <button onClick={()=>setModo("mes")} style={btn(modo==="mes")}>Total por mês</button>
+          <button onClick={()=>setModo("semana")} style={btn(modo==="semana")}>Média por semana</button>
+        </div>
+        <span style={{fontSize:11,color:"rgba(var(--ink),0.45)"}}>{modo==="semana"?"Normalizado: total ÷ semanas carregadas (comparação justa)":"Soma bruta do mês (meses com menos semanas carregadas parecem menores)"}</span>
+      </div>
+      <div style={{...card, height:360, marginBottom:18}}>
+        {dados.meses.length ? <canvas ref={ref}></canvas> : <div style={{color:"rgba(var(--ink),0.4)",textAlign:"center",paddingTop:120}}>Sem dados de Saúde do Cliente carregados.</div>}
+      </div>
+      <div style={{...card, overflowX:"auto"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+          <thead>
+            <tr style={{textAlign:"left",color:"rgba(var(--ink),0.5)",fontSize:11,textTransform:"uppercase"}}>
+              <th style={{padding:"8px 10px"}}>Mês</th>
+              <th style={{padding:"8px 10px"}}>Semanas</th>
+              {TIPOS.map(tp=><th key={tp} style={{padding:"8px 10px",textAlign:"right",color:CORES[tp]}}>{tp}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {dados.meses.map(mk=>(
+              <tr key={mk} style={{borderTop:"1px solid rgba(var(--ink),0.06)"}}>
+                <td style={{padding:"8px 10px",fontWeight:600,color:"var(--tx)"}}>{lblMes(mk)}</td>
+                <td style={{padding:"8px 10px",color:"rgba(var(--ink),0.55)"}}>{dados.porMes[mk].semanas.size}</td>
+                {TIPOS.map(tp=><td key={tp} style={{padding:"8px 10px",textAlign:"right",color:"var(--tx)"}}>{valor(mk,tp).toLocaleString("pt-BR")}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function SaudeClienteTab({ clients, eventosSaude: eventosTodos }) {
   const [mesFiltro, setMesFiltro] = useState("Todos");
   const [grupoSaude, setGrupoSaude] = useState("todos");
@@ -7683,6 +7756,7 @@ const TAB_TITLES={
   baseAtiva:"Base Ativa",
   clientes:"Clientes",
   saudeCliente:"Saúde do Cliente",
+  evolucaoSaude:"Evolução — Saúde do Cliente",
   analiseEventos:"Análise de Eventos",
   conferencia:"Conferir lista",
   rotasDeslig:"Monitoramento desligado",
@@ -7705,6 +7779,7 @@ const TAB_SUBTITLES={
   baseAtiva:"Base ativa de contas por semana",
   clientes:"Cadastro e situação financeira dos clientes",
   saudeCliente:"Disparos, queda de energia, bateria, comunicação e clientes sem armar",
+  evolucaoSaude:"Tendência mês a mês e por semana — disparos, energia, bateria e comunicação",
   analiseEventos:"Disparos, queda de energia, bateria e comunicação — semana contra semana",
   conferencia:"Suba uma lista de clientes (ex.: CSV do servidor SIM) e confira na Segware se o monitoramento está habilitado",
   rotasDeslig:"Clientes habilitados hoje com desligamento do monitoramento no período, por rota",
@@ -7735,6 +7810,7 @@ const SIDEBAR_NAV=[
   { groupKey:"clientesGrupo", groupLabel:"Clientes", groupIcon:"👥", items:[
     { key:"clientes", label:"Clientes", icon:"👥", accent:"#10b981", badgeKey:"clientsCount" },
     { key:"saudeCliente", label:"Saúde do Cliente", icon:"💚", accent:"#ef4444" },
+    { key:"evolucaoSaude", label:"Evolução (Saúde)", icon:"📈", accent:"#22c55e" },
     { key:"analiseEventos", label:"Análise de Eventos", icon:"📊", accent:"#f59e0b" },
     { key:"conferencia", label:"Conferir lista", icon:"🔎", accent:"#14b8a6" },
     { key:"rotasDeslig", label:"Rotas desligadas", icon:"🔌", accent:"#f97316" },
@@ -8332,6 +8408,7 @@ function App() {
       {aba==="mapa"&&<MapaCalorTab clients={clients} dispatches={dispatches} />}
       {aba==="comparativos"&&<ComparativosTab dispatches={dispatches} clients={clients} />}
       {aba==="saudeCliente"&&<SaudeClienteTab clients={clients} eventosSaude={eventosSaude} />}
+      {aba==="evolucaoSaude"&&<EvolucaoSaudeTab eventosSaude={eventosSaude} />}
       {aba==="central"&&<CentralTab supabaseClient={supabaseClient} />}
       {aba==="guardia"&&isAdmin&&<GuardiaTab supabaseClient={supabaseClient} />}
       {aba==="logsOperadores"&&<LogsOperadoresTab supabaseClient={supabaseClient} />}
