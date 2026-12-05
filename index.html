@@ -7635,6 +7635,8 @@ function EvolucaoSaudeTab({ eventosSaude }) {
 function SaudeClienteTab({ clients, eventosSaude: eventosTodos }) {
   const [mesFiltro, setMesFiltro] = useState("Todos");
   const [grupoSaude, setGrupoSaude] = useState("todos");
+  const [brutosSaude, setBrutosSaude] = useState([]);
+  useEffect(() => { try { window._supabaseClient.from("eventos_brutos").select("filial,semana,qtd_bruto").then(function(r){ setBrutosSaude(r.data||[]); }); } catch(e){} }, []);
   const eventosSaude = useMemo(() => grupoSaude === "todos" ? eventosTodos : eventosTodos.filter(e => grupoDoCliente(e.nome_cliente, e.filial) === grupoSaude), [eventosTodos, grupoSaude]);
 
   const mesesTodos = useMemo(() => {
@@ -7725,6 +7727,29 @@ function SaudeClienteTab({ clients, eventosSaude: eventosTodos }) {
         ))}
       </div>
 
+      {(function(){
+        var GMAP={ "hiseg_ba":"HISEG BAHIA" };
+        var mapavel = (grupoSaude==="todos" || grupoSaude==="hiseg_ba");
+        var rows=(brutosSaude||[]).filter(function(r){ var mOk=(mesFiltroEfetivo==="Todos")||(String(r.semana||"").slice(0,7)===mesFiltroEfetivo); var fOk=(grupoSaude==="todos")||(r.filial===GMAP[grupoSaude]); return mOk&&fOk; });
+        var bru=rows.reduce(function(s,r){return s+(Number(r.qtd_bruto)||0);},0);
+        var real=totCat("disparos");
+        var mLbl = mesFiltroEfetivo==="Todos" ? "todos os meses carregados" : (function(){var p=mesFiltroEfetivo.split("-");return (MESES_PT[(+p[1])-1]||p[1])+"/"+p[0];})();
+        var fator = real>0 ? Math.round(bru/real*10)/10 : 0;
+        return (
+          <div style={{ background:"var(--card)", border:"1px solid rgba(244,63,94,0.35)", borderRadius:14, padding:"16px 20px", marginBottom:20 }}>
+            <div style={{ fontSize:13, fontWeight:700, color:"var(--tx)", marginBottom:4 }}>📡 Sinais recebidos (bruto) — o que chega na tela da equipe</div>
+            <div style={{ fontSize:11.5, color:"rgba(var(--ink),0.5)", marginBottom:mapavel?12:0 }}>Todos os disparos crus que a central recebeu em {mLbl}, antes do Segware agrupar em ocorrência. É o volume real de trabalho — bem maior que os disparos já tratados.</div>
+            {mapavel ? (
+              <div style={{ display:"flex", alignItems:"baseline", gap:14, flexWrap:"wrap" }}>
+                <div style={{ fontSize:34, fontWeight:800, color:"#f43f5e", lineHeight:1 }}>{bru.toLocaleString("pt-BR")}</div>
+                <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.55)" }}>sinais crus · {Number(real).toLocaleString("pt-BR")} disparos consolidados{fator?(" · "+fator.toLocaleString("pt-BR")+"× o volume tratado"):""}</div>
+              </div>
+            ) : (
+              <div style={{ fontSize:12, color:"rgba(var(--ink),0.5)", marginTop:8 }}>O bruto é guardado por filial inteira — este subgrupo (clientes filtrados por nome) não é separado aqui. Veja o total da filial na aba <b>📈 Evolução (Saúde)</b>.</div>
+            )}
+          </div>
+        );
+      })()}
       <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))", gap:16, marginBottom:20 }}>
         <KPICard label="Disparos" value={totCat("disparos").toLocaleString("pt-BR")} sub={cliCat("disparos")} icon="🚨" accent="#ef4444" />
         <KPICard label="Queda de Energia" value={totCat("energia").toLocaleString("pt-BR")} sub={cliCat("energia")} icon="⚡" accent="#f59e0b" />
