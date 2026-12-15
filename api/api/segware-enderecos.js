@@ -10,16 +10,16 @@ async function authed(req){
 }
 function pick(o,names){ for(const n of names){ if(o[n]!=null && o[n]!=="") return o[n]; } return null; }
 function extractAddr(a){
-  const street=pick(a,["address","street","logradouro","addressStreet","addressDescription"]);
-  const num=pick(a,["addressNumber","number","numero","addressNum"]);
-  const bairro=pick(a,["neighborhood","district","bairro","addressNeighborhood"]);
-  const city=pick(a,["city","cidade","addressCity","cityName"]);
-  const uf=pick(a,["state","uf","addressState","stateAbbreviation"]);
-  const zip=pick(a,["zipCode","cep","postalCode","addressZipCode"]);
-  const lat=pick(a,["latitude","lat","geoLat","addressLatitude"]);
-  const lng=pick(a,["longitude","lng","long","geoLng","addressLongitude"]);
-  const full=[street,num,bairro,city,uf].filter(Boolean).join(", ");
-  return { endereco:full||null, cidade:city||null, uf:uf||null, cep:zip||null, lat:lat!=null?Number(lat):null, lng:lng!=null?Number(lng):null };
+  const ad=a.address||{};
+  const street=ad.street||null;
+  const bairro=ad.districtDescription||null;
+  const city=ad.cityDescription||null;
+  const uf=ad.stateDescription||null;
+  const zip=ad.zipCode||null;
+  const lat=(ad.latitude!=null && ad.latitude!=="")?Number(ad.latitude):null;
+  const lng=(ad.longitude!=null && ad.longitude!=="")?Number(ad.longitude):null;
+  const full=[street,bairro,city,uf].filter(Boolean).join(", ");
+  return { endereco:full||null, rua:street||null, bairro:bairro||null, cidade:city||null, uf:uf||null, cep:zip||null, lat:lat, lng:lng };
 }
 export default async function handler(req,res){
   if(!(await authed(req))) return res.status(401).json({error:"nao autorizado"});
