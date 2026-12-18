@@ -4327,7 +4327,9 @@ function RelatoriosTab({ clients, dispatches, mesFiltro, setMesFiltro }) {
 }
 
 function LoginScreen({ onLogin }) {
-  const [email,setEmail]=useState("");const [senha,setSenha]=useState("");const [erro,setErro]=useState("");const [loading,setLoading]=useState(false);const [showSenha,setShowSenha]=useState(false);
+  const [email,setEmail]=useState("");const [senha,setSenha]=useState("");const [erro,setErro]=useState("");const [loading,setLoading]=useState(false);const [showSenha,setShowSenha]=useState(false);const [liderPass,setLiderPass]=useState("");
+  const SENHA_LIDER="monitoramento2026";
+  function entrarLider(){ if(!liderPass){setErro("Digite a senha de l\u00edder.");return;} if(liderPass!==SENHA_LIDER){setErro("Senha de l\u00edder incorreta.");return;} onLogin({id:"lider",email:"L\u00edder (somente leitura)",nome:"L\u00edder",perfil:"viewer",lider:true}); }
   const [bloqueado,setBloqueado]=useState(isLockedOut());
   const [countdown,setCountdown]=useState(lockoutRemainingSeconds());
 
@@ -4409,6 +4411,13 @@ function LoginScreen({ onLogin }) {
               <button onClick={handleLogin} disabled={loading} style={{ width:"100%",padding:12,borderRadius:10,border:"none",background:loading?"rgba(59,130,246,0.4)":"#3b82f6",color:"#FFFFFF",fontWeight:800,fontSize:14,cursor:loading?"not-allowed":"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:8 }}>
                 {loading?<><div style={{ width:16,height:16,border:"2px solid #0a0f1a40",borderTopColor:"var(--bg2)",borderRadius:"50%",animation:"spin 0.7s linear infinite" }} />Entrando…</>:"Entrar →"}
               </button>
+              <div style={{ marginTop:18,paddingTop:16,borderTop:"1px solid rgba(var(--ink),0.08)" }}>
+                <div style={{ fontSize:11,fontWeight:600,textTransform:"uppercase",letterSpacing:"0.1em",color:"rgba(var(--ink),0.4)",marginBottom:8 }}>Acesso de líder (somente leitura)</div>
+                <div style={{ display:"flex",gap:8 }}>
+                  <input type="password" value={liderPass} onChange={e=>{setLiderPass(e.target.value);setErro("");}} onKeyDown={e=>e.key==="Enter"&&entrarLider()} placeholder="Senha de líder" style={inputStyle} />
+                  <button onClick={entrarLider} style={{ padding:"0 18px",borderRadius:10,border:"1px solid rgba(var(--ink),0.15)",background:"transparent",color:"var(--tx)",fontWeight:700,fontSize:13,cursor:"pointer",whiteSpace:"nowrap" }}>Entrar</button>
+                </div>
+              </div>
             </>
           )}
         </div>
