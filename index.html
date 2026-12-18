@@ -5895,7 +5895,7 @@ function CentralTab({ supabaseClient }) {
       <div style={{ display:"flex", gap:10, flexWrap:"wrap", alignItems:"center", marginBottom:18 }}>
         <select value={periodo} onChange={e => setPeriodo(e.target.value)} style={selStyle}>{PERIODOS_CENTRAL.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <select value={filial} onChange={e => setFilial(e.target.value)} style={selStyle}>{filiais.map(f => <option key={f} value={f}>{f === "Todas" ? "Todas as filiais" : f}</option>)}</select>
-        <select value={turno} onChange={e => setTurno(e.target.value)} style={selStyle}><option value="todos">Dia e noite</option><option value="dia">Turno dia (07h–19h)</option><option value="noite">Turno noite (19h–07h)</option></select>
+        <select value={turno} onChange={e => setTurno(e.target.value)} style={selStyle}><option value="todos">Dia e noite</option><option value="dia">Turno dia (07h–18h30)</option><option value="noite">Turno noite (18h30–07h)</option></select>
         <button onClick={carregar} style={{ ...selStyle, fontWeight:600 }}>{carregando ? "Atualizando…" : "↻ Atualizar"}</button>
         {periodo === "hoje" && <span style={{ fontSize:12, color:"rgba(var(--ink),0.45)" }}>atualiza sozinho a cada 2 min</span>}
       </div>
