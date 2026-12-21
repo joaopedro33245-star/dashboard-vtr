@@ -240,8 +240,9 @@ export default async function handler(req, res) {
       const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
       const H = { Authorization: auth, Accept: "application/json" };
       const achados = [];
-      await emLotes(contas, 12, async (c) => {
-        if (modo === "chip") { let g = null; try { const rg = await fetch(SIGMA_BASE + "/accounts/" + c.id + "/gprs", { headers: H }); if (rg.ok) g = await rg.json(); } catch {} const sc = g && g.simCard ? String(g.simCard).replace(/\D/g, "") : ""; if (chip && sc && (sc.includes(chip) || (sc.length >= 10 && chip.includes(sc)))) achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, companyId: c.companyId, simCard: g.simCard, carrier: g.carrierName || null, connected: g.connected, enabled: c.enabled !== false }); return; }
+      const falhas = [];
+      await emLotes(contas, modo === "chip" ? 6 : 12, async (c) => {
+        if (modo === "chip") { let g = null, gerr = false; for (let tr = 0; tr < 4 && !g; tr++) { if (tr) await new Promise(rz => setTimeout(rz, 250 * tr)); try { const rg = await fetch(SIGMA_BASE + "/accounts/" + c.id + "/gprs", { headers: H }); if (rg.ok) { g = await rg.json(); } else if (rg.status === 429 || rg.status >= 500) { gerr = true; } else { break; } } catch { gerr = true; } } const sc = g && g.simCard ? String(g.simCard).replace(/\D/g, "") : ""; if (chip && sc && (sc.includes(chip) || (sc.length >= 10 && chip.includes(sc)))) achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, companyId: c.companyId, simCard: g.simCard, carrier: g.carrierName || null, connected: g.connected, enabled: c.enabled !== false }); else if (!g && gerr) falhas.push(c.id); return; }
         if (c.enabled === false) return;
         let pa = null;
         try { const rr = await fetch("https://api.segware.com.br/v2/accounts?accountCode=" + encodeURIComponent(c.accountCode), { headers: pubH }); const arr = await rr.json(); pa = (Array.isArray(arr) ? arr : []).find(a => a.id === c.id); } catch {}
@@ -261,7 +262,7 @@ export default async function handler(req, res) {
         if (!desl) return;
         achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, routeId: pa.routeId, route2Id: pa.route2Id, ultimoDesligamento: desl.quando, quem: desl.quem, observacao: desl.obs });
       });
-      return res.status(200).json({ checados: contas.length, achados });
+      return res.status(200).json({ checados: contas.length, achados, falhas: falhas.length });
     }
 
     return res.status(400).json({ error: "Use fase=contas ou fase=hist" });
