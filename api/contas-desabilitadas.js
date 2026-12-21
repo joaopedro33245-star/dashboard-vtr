@@ -133,6 +133,20 @@ export default async function handler(req, res) {
       return res.status(200).json({ apiStatus: rc.status, ok: rc.status >= 200 && rc.status < 300, body: j != null ? j : txt.slice(0, 600) });
     }
 
+    if (fase === "criarContato") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const accountId = b.accountId; const ct = b.contato;
+      if (!accountId || !ct || !ct.name) return res.status(400).json({ error: "accountId/contato ausente" });
+      const authc = await sigmaToken();
+      const Hc = { Authorization: authc, Accept: "application/json", "Content-Type": "application/json" };
+      const baseV2 = SIGMA_BASE.replace("/v1/", "/v2/");
+      const payload = { name: String(ct.name).slice(0, 100), partitionPanelCode: [], contactReason: [], allPartitions: true, list: 0, priority: 0, countryCodePhone01: "55", countryCodePhone02: "55", countrySiglaPhone01: "BR", countrySiglaPhone02: "BR", phone01: ct.phone01 ? String(ct.phone01) : "", phone02: ct.phone02 ? String(ct.phone02) : "", receivesIvrWhatsappNotification: false, showUserAsContact: true, whatsappPhone01: false, whatsappPhone02: false };
+      if (ct.function) payload.function = ct.function;
+      const rc2 = await fetch(baseV2 + "/accounts/" + accountId + "/usersAndContacts", { method: "POST", headers: Hc, body: JSON.stringify(payload) });
+      const tc = await rc2.text(); let jc = null; try { jc = JSON.parse(tc); } catch {}
+      return res.status(200).json({ apiStatus: rc2.status, ok: rc2.status >= 200 && rc2.status < 300, body: jc != null ? jc : tc.slice(0, 400) });
+    }
+
     if (fase === "criarZona") {
       let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
       const accountId = b.accountId; const zona = b.zona;
