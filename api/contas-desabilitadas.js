@@ -92,6 +92,21 @@ export default async function handler(req, res) {
       return res.status(200).json({ total: contas.length, contas });
     }
 
+    if (fase === "chipDiag") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const st = String(b.searchText || "").trim();
+      const H = { Authorization: auth, Accept: "application/json" };
+      let arr = [];
+      try { const r = await fetch(SIGMA_BASE + "/clientsAndAccounts?type=ACCOUNT&searchText=" + encodeURIComponent(st), { headers: H }); if (r.ok) arr = await r.json(); } catch (e) {}
+      const out = [];
+      for (const a of (Array.isArray(arr) ? arr : []).slice(0, 8)) {
+        const id = a.id || a.accountId;
+        let g = null; try { const rg = await fetch(SIGMA_BASE + "/accounts/" + id + "/gprs", { headers: H }); if (rg.ok) g = await rg.json(); } catch (e) {}
+        out.push({ id, accountCode: a.accountCode, tradeName: a.tradeName, companyId: a.companyId, gprsKeys: g ? Object.keys(g) : null, simCard: g ? g.simCard : null, gprs: g });
+      }
+      return res.status(200).json({ found: (Array.isArray(arr) ? arr.length : 0), out });
+    }
+
     if (fase === "hist") {
       let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
       const ids = Array.isArray(b.ids) ? b.ids.slice(0, 400) : [];
