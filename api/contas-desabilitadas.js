@@ -133,6 +133,17 @@ export default async function handler(req, res) {
       return res.status(200).json({ apiStatus: rc.status, ok: rc.status >= 200 && rc.status < 300, body: j != null ? j : txt.slice(0, 600) });
     }
 
+    if (fase === "criarZona") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const accountId = b.accountId; const zona = b.zona;
+      if (!accountId || !zona || !zona.code) return res.status(400).json({ error: "accountId/zona ausente" });
+      const authz = await sigmaToken();
+      const Hz = { Authorization: authz, Accept: "application/json", "Content-Type": "application/json" };
+      const rz = await fetch(SIGMA_BASE + "/accounts/" + accountId + "/zones", { method: "POST", headers: Hz, body: JSON.stringify({ cameras: [], products: [], code: String(zona.code), name: String(zona.name || "") }) });
+      const tz = await rz.text(); let jz = null; try { jz = JSON.parse(tz); } catch {}
+      return res.status(200).json({ apiStatus: rz.status, ok: rz.status >= 200 && rz.status < 300, body: jz != null ? jz : tz.slice(0, 400) });
+    }
+
     if (fase === "hist") {
       let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
       const ids = Array.isArray(b.ids) ? b.ids.slice(0, 400) : [];
