@@ -107,6 +107,21 @@ export default async function handler(req, res) {
       return res.status(200).json({ found: (Array.isArray(arr) ? arr.length : 0), out });
     }
 
+    if (fase === "chavesLivres") {
+      const companyId = req.query.companyId ? String(req.query.companyId) : "3244";
+      const need = Math.min(Number(req.query.need) || 40, 300);
+      const digits = Number(req.query.digits) || 4;
+      const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
+      const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
+      let arr = [];
+      try { const r = await fetch("https://api.segware.com.br/v2/accounts?companyId=" + companyId, { headers: pubH }); arr = await r.json(); } catch (e) { return res.status(200).json({ error: "fetch: " + e.message }); }
+      const used = new Set((Array.isArray(arr) ? arr : []).map(a => String(a.accountCode || "").toUpperCase()));
+      const max = digits >= 5 ? 99999 : 9999;
+      const livres = [];
+      for (let n = 1; n <= max && livres.length < need; n++) { const c = String(n).padStart(digits, "0"); if (!used.has(c)) livres.push(c); }
+      return res.status(200).json({ totalContas: Array.isArray(arr) ? arr.length : 0, usadas4dig: [...used].filter(c => /^\d{4}$/.test(c)).length, livres });
+    }
+
     if (fase === "criarConta") {
       let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
       const payload = b.payload;
