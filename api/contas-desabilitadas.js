@@ -107,6 +107,17 @@ export default async function handler(req, res) {
       return res.status(200).json({ found: (Array.isArray(arr) ? arr.length : 0), out });
     }
 
+    if (fase === "criarConta") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const payload = b.payload;
+      if (!payload || !payload.accountDTO) return res.status(400).json({ error: "payload ausente ou sem accountDTO" });
+      const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
+      const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json", "Content-Type": "application/json" };
+      const rc = await fetch("https://api.segware.com.br/v3/clients/withAccount", { method: "POST", headers: pubH, body: JSON.stringify(payload) });
+      const txt = await rc.text(); let j = null; try { j = JSON.parse(txt); } catch {}
+      return res.status(200).json({ apiStatus: rc.status, ok: rc.status >= 200 && rc.status < 300, body: j != null ? j : txt.slice(0, 600) });
+    }
+
     if (fase === "hist") {
       let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
       const ids = Array.isArray(b.ids) ? b.ids.slice(0, 400) : [];
