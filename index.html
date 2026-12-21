@@ -6661,11 +6661,49 @@ function BuscarChipTab({ supabaseClient }) {
   const [res, setRes] = useState(null);
   const [erro, setErro] = useState("");
   const parar = useRef(false);
+  const [loteRes, setLoteRes] = useState(null);
+  const [loteProg, setLoteProg] = useState(null);
+  const [loteInfo, setLoteInfo] = useState("");
+  const loteParar = useRef(false);
 
   async function pegarTok() { const { data } = await supabaseClient.auth.getSession(); return data && data.session && data.session.access_token; }
   const toggle = v => { const n = new Set(empSel); n.has(v) ? n.delete(v) : n.add(v); setEmpSel(n); };
   const empresaNome = id => EMPRESAS_SEGWARE[id] || ("empresa " + id);
 
+  function lerArquivoChips(file){
+    return new Promise((resolve,reject)=>{
+      const nome=(file.name||"").toLowerCase(); const fr=new FileReader();
+      fr.onerror=()=>reject(new Error("Falha ao ler o arquivo"));
+      if(nome.endsWith(".csv")){ fr.onload=()=>{ const txt=String(fr.result||""); const nums=(txt.match(/\d[\d .-]{8,}/g)||[]).map(x=>x.replace(/\D/g,"")).filter(x=>x.length>=10); resolve([...new Set(nums)]); }; fr.readAsText(file); }
+      else { fr.onload=async ()=>{ try{ if(!window.XLSX){ await new Promise((rz,rj)=>{ const sc=document.createElement("script"); sc.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; sc.onload=rz; sc.onerror=rj; document.head.appendChild(sc); }); } const wb=window.XLSX.read(fr.result,{type:"array"}); const nums=[]; wb.SheetNames.forEach(sn=>{ const rows=window.XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1}); rows.forEach(r=>(r||[]).forEach(cell=>{ const d=String(cell==null?"":cell).replace(/\D/g,""); if(d.length>=10) nums.push(d); })); }); resolve([...new Set(nums)]); }catch(e){ reject(e); } }; fr.readAsArrayBuffer(file); }
+    });
+  }
+  async function buscarLote(file){
+    setLoteInfo(""); setLoteRes(null); loteParar.current=false;
+    let chips=[]; try{ chips=await lerArquivoChips(file); }catch(e){ setLoteInfo("Erro ao ler arquivo: "+e.message); return; }
+    if(!chips.length){ setLoteInfo("Nenhum ICCID valido encontrado no arquivo."); return; }
+    const emps=[...empSel]; if(!emps.length){ setLoteInfo("Escolha ao menos uma filial para varrer (acima)."); return; }
+    setLoteProg({ fase:"Carregando contas", feitos:0, tot:0 });
+    let t=await pegarTok(); let contas=[];
+    for(const cid of emps){ try{ const r=await fetch("/api/contas-desabilitadas?fase=contas&companyId="+cid,{headers:{authorization:"Bearer "+t}}); const j=await r.json(); const arr=(j&&j.contas)||[]; contas=contas.concat(Array.isArray(arr)?arr:[]); }catch(e){ setLoteInfo("Falha ao listar contas: "+e.message); setLoteProg(null); return; } if(loteParar.current){ setLoteProg(null); return; } }
+    if(!contas.length){ setLoteInfo("Nenhuma conta nas filiais escolhidas."); setLoteProg(null); return; }
+    const B=150; const mapa={}; let falhasTot=0;
+    setLoteProg({ fase:"Procurando "+chips.length+" chips", feitos:0, tot:contas.length });
+    for(let i=0;i<contas.length && !loteParar.current;i+=B){ const lote=contas.slice(i,i+B); let ok=false;
+      for(let tr=0;tr<2 && !ok;tr++){ try{ if(tr) t=await pegarTok(); const r=await fetch("/api/contas-desabilitadas?fase=rotasChk",{method:"POST",headers:{authorization:"Bearer "+t,"content-type":"application/json"},body:JSON.stringify({contas:lote,chips:chips,modo:"chipLote"})}); const j=await r.json(); if(j.error) throw new Error(j.error); (j.achados||[]).forEach(a=>{ if(!mapa[a.chip]) mapa[a.chip]=a; }); falhasTot+=(j.falhas||0); ok=true; }catch(e){ if(tr===1) setLoteInfo("Erro ao procurar: "+e.message); } }
+      setLoteProg({ fase:"Procurando "+chips.length+" chips", feitos:Math.min(i+B,contas.length), tot:contas.length }); }
+    const encontrados=chips.filter(c=>mapa[c]).map(c=>Object.assign({chip:c},mapa[c]));
+    const naoEncontrados=chips.filter(c=>!mapa[c]);
+    setLoteRes({ total:chips.length, encontrados:encontrados, naoEncontrados:naoEncontrados, falhas:falhasTot }); setLoteProg(null);
+    if(falhasTot) setLoteInfo(falhasTot+" conta(s) nao puderam ser lidas (limite da Segware). Um 'nao encontrado' pode ser falso-negativo — rode de novo se precisar.");
+  }
+  function baixarLoteXlsx(){ if(!window.XLSX||!loteRes) return; const wb=window.XLSX.utils.book_new();
+    const enc=[["Chip (ICCID)","Conta","Cliente","Filial","Operadora","Situacao","Conectado"]].concat(loteRes.encontrados.map(a=>[a.chip,a.accountCode,a.tradeName,(EMPRESAS_SEGWARE[a.companyId]||a.companyId),a.carrier||"",a.enabled?"Ativo":"Desativado",a.connected?"Sim":"Nao"]));
+    const ne=[["Chip (ICCID) nao encontrado"]].concat(loteRes.naoEncontrados.map(c=>[c]));
+    window.XLSX.utils.book_append_sheet(wb,window.XLSX.utils.aoa_to_sheet(enc),"Encontrados");
+    window.XLSX.utils.book_append_sheet(wb,window.XLSX.utils.aoa_to_sheet(ne),"Nao encontrados");
+    window.XLSX.writeFile(wb,"chips_resultado.xlsx");
+  }
   async function buscar() {
     const alvo = String(chip).replace(/\D/g, "");
     if (alvo.length < 5) { setErro("Digite o numero do chip (ICCID)."); return; }
@@ -6771,6 +6809,31 @@ function BuscarChipTab({ supabaseClient }) {
         <Card><div style={{ padding:"16px 20px", fontSize:13.5, color:"rgba(var(--ink),0.6)" }}>❌ Chip não encontrado nas filiais varridas. Tente marcar mais filiais, ou confira os dígitos.</div></Card>
       )}
       {!res && !prog && <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.4)", padding:"4px 2px" }}>Cole o número do chip e escolha as filiais. Varre até achar — Amazonas é rápido; o Ceará (~2.900 contas) pode levar ~1 a 2 min se o chip estiver no fim da lista.</div>}
+      <Card style={{ marginTop:16 }}>
+        <div style={{ padding:"16px 20px" }}>
+          <div style={{ fontWeight:700, fontSize:15, marginBottom:4 }}>📄 Buscar vários (lista Excel)</div>
+          <div style={{ fontSize:12.5, color:"rgba(var(--ink),0.55)", marginBottom:14, lineHeight:1.5 }}>Anexe um Excel (.xlsx) ou CSV com uma coluna de ICCIDs. Uso as filiais marcadas acima, varro as contas uma vez e cruzo a lista toda. Depois é só baixar o resultado.</div>
+          <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap" }}>
+            <input type="file" accept=".xlsx,.xls,.csv" disabled={!!loteProg} onChange={e=>{ const f=e.target.files&&e.target.files[0]; if(f) buscarLote(f); e.target.value=""; }} style={{ fontSize:13 }} />
+            {loteProg && (<><div style={{ flex:1, minWidth:160, height:8, borderRadius:99, background:"rgba(var(--ink),0.08)" }}><div style={{ width:(loteProg.tot?loteProg.feitos/loteProg.tot*100:5)+"%", height:"100%", borderRadius:99, background:"#22c55e", transition:"width .3s" }} /></div><span style={{ fontSize:12.5, fontWeight:600 }}>{loteProg.fase}{loteProg.tot?" · "+loteProg.feitos+"/"+loteProg.tot:""}</span><button onClick={()=>{loteParar.current=true;}} style={{ padding:"8px 12px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:"var(--card)", color:"var(--tx)", fontSize:13, cursor:"pointer" }}>Parar</button></>)}
+          </div>
+          {loteInfo && <div style={{ fontSize:12.5, color:"#f59e0b", marginTop:10 }}>{loteInfo}</div>}
+          {loteRes && (
+            <div style={{ marginTop:14 }}>
+              <div style={{ fontSize:13.5, fontWeight:700, marginBottom:10 }}>{loteRes.encontrados.length} de {loteRes.total} encontrados{loteRes.naoEncontrados.length?" · "+loteRes.naoEncontrados.length+" não encontrados":""}<button onClick={baixarLoteXlsx} style={{ padding:"8px 12px", borderRadius:9, border:"none", background:"#22c55e", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer", marginLeft:12 }}>⬇ Baixar Excel</button></div>
+              <div style={{ overflowX:"auto", maxHeight:420, overflowY:"auto" }}>
+                <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12.5 }}>
+                  <thead><tr style={{ textAlign:"left", color:"rgba(var(--ink),0.5)" }}><th style={{ padding:"6px 8px" }}>Chip</th><th style={{ padding:"6px 8px" }}>Conta</th><th style={{ padding:"6px 8px" }}>Cliente</th><th style={{ padding:"6px 8px" }}>Filial</th><th style={{ padding:"6px 8px" }}>Operadora</th><th style={{ padding:"6px 8px" }}>Situação</th></tr></thead>
+                  <tbody>
+                    {loteRes.encontrados.map((a,i)=>(<tr key={"e"+i} style={{ borderTop:"1px solid rgba(var(--ink),0.08)" }}><td style={{ padding:"6px 8px", fontFamily:"monospace" }}>{a.chip}</td><td style={{ padding:"6px 8px" }}>{a.accountCode}</td><td style={{ padding:"6px 8px" }}>{a.tradeName}</td><td style={{ padding:"6px 8px" }}>{EMPRESAS_SEGWARE[a.companyId]||a.companyId}</td><td style={{ padding:"6px 8px" }}>{a.carrier||"—"}</td><td style={{ padding:"6px 8px" }}>{a.enabled?"Ativo":"Desativado"}{a.connected?" · conectado":" · offline"}</td></tr>))}
+                    {loteRes.naoEncontrados.map((c,i)=>(<tr key={"n"+i} style={{ borderTop:"1px solid rgba(var(--ink),0.08)", color:"rgba(var(--ink),0.45)" }}><td style={{ padding:"6px 8px", fontFamily:"monospace" }}>{c}</td><td style={{ padding:"6px 8px" }} colSpan={5}>não encontrado</td></tr>))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
     </div>
   );
 }
