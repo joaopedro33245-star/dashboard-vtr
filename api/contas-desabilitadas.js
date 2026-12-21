@@ -236,6 +236,7 @@ export default async function handler(req, res) {
       const corte = Date.now() - meses * 30 * 864e5;
       const modo = b.modo || "deslig";
       const chip = (b.chip || "").replace(/\D/g, "");
+      const chips = Array.isArray(b.chips) ? b.chips.map(x => String(x).replace(/\D/g, "")).filter(x => x.length >= 5) : [];
       const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
       const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
       const H = { Authorization: auth, Accept: "application/json" };
@@ -243,6 +244,7 @@ export default async function handler(req, res) {
       const falhas = [];
       await emLotes(contas, modo === "chip" ? 6 : 12, async (c) => {
         if (modo === "chip") { let g = null, gerr = false; for (let tr = 0; tr < 4 && !g; tr++) { if (tr) await new Promise(rz => setTimeout(rz, 250 * tr)); try { const rg = await fetch(SIGMA_BASE + "/accounts/" + c.id + "/gprs", { headers: H }); if (rg.ok) { g = await rg.json(); } else if (rg.status === 429 || rg.status >= 500) { gerr = true; } else { break; } } catch { gerr = true; } } const sc = g && g.simCard ? String(g.simCard).replace(/\D/g, "") : ""; if (chip && sc && (sc.includes(chip) || (sc.length >= 10 && chip.includes(sc)))) achados.push({ accountCode: c.accountCode, tradeName: c.tradeName, companyId: c.companyId, simCard: g.simCard, carrier: g.carrierName || null, connected: g.connected, enabled: c.enabled !== false }); else if (!g && gerr) falhas.push(c.id); return; }
+        if (modo === "chipLote") { let g = null, gerr = false; for (let tr = 0; tr < 4 && !g; tr++) { if (tr) await new Promise(rz => setTimeout(rz, 250 * tr)); try { const rg = await fetch(SIGMA_BASE + "/accounts/" + c.id + "/gprs", { headers: H }); if (rg.ok) { g = await rg.json(); } else if (rg.status === 429 || rg.status >= 500) { gerr = true; } else { break; } } catch { gerr = true; } } const sc = g && g.simCard ? String(g.simCard).replace(/\D/g, "") : ""; if (sc) { for (const ch of chips) { if (ch && (sc.includes(ch) || (sc.length >= 10 && ch.includes(sc)))) achados.push({ chip: ch, accountCode: c.accountCode, tradeName: c.tradeName, companyId: c.companyId, simCard: g.simCard, carrier: g.carrierName || null, connected: g.connected, enabled: c.enabled !== false }); } } else if (gerr) falhas.push(c.id); return; }
         if (c.enabled === false) return;
         let pa = null;
         try { const rr = await fetch("https://api.segware.com.br/v2/accounts?accountCode=" + encodeURIComponent(c.accountCode), { headers: pubH }); const arr = await rr.json(); pa = (Array.isArray(arr) ? arr : []).find(a => a.id === c.id); } catch {}
