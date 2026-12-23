@@ -7025,6 +7025,204 @@ function DetalheReclamacao({ supabaseClient, rec, setores, STATUS, statusCor, pr
 function btnMini(cor) { return { padding: "8px 12px", borderRadius: 8, border: cor ? "none" : "1px solid var(--border)", background: cor || "var(--card)", color: cor ? "#fff" : "var(--tx)", fontSize: 12.5, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }; }
 
 
+function ReclamacoesGerencial({ supabaseClient, usuario }) {
+  const [recs, setRecs] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [ini, setIni] = React.useState("");
+  const [fim, setFim] = React.useState("");
+  const chartsRef = React.useRef({});
+
+  async function carregar() {
+    setLoading(true);
+    const r = await supabaseClient.from("reclamacoes").select("*").order("data_hora", { ascending: true });
+    setRecs(r.data || []); setLoading(false);
+  }
+  React.useEffect(() => { carregar(); }, []);
+
+  const base = React.useMemo(() => recs.filter(r => {
+    if (ini && (r.data_hora || "") < ini) return false;
+    if (fim && (r.data_hora || "") > fim + "T23:59:59") return false;
+    return true;
+  }), [recs, ini, fim]);
+
+  const ativas = React.useMemo(() => base.filter(r => !r.cancelada), [base]);
+
+  function diasEntre(a, b) { return (new Date(b) - new Date(a)) / 864e5; }
+  function emAtraso(r) {
+    if (!r.prazo || r.status === "Resolvida" || r.status === "Encerrada" || r.cancelada) return false;
+    const h = new Date(); h.setHours(0, 0, 0, 0);
+    return new Date(r.prazo + "T00:00:00") < h;
+  }
+
+  const kpis = React.useMemo(() => {
+    const resolvidas = ativas.filter(r => r.solucao_em);
+    const tempos = resolvidas.map(r => diasEntre(r.data_hora, r.solucao_em)).filter(d => d >= 0);
+    const tmedio = tempos.length ? (tempos.reduce((a, b) => a + b, 0) / tempos.length) : 0;
+    const encerradas = ativas.filter(r => r.status === "Encerrada").length;
+    const txResol = ativas.length ? Math.round(((ativas.filter(r => r.status === "Resolvida" || r.status === "Encerrada").length) / ativas.length) * 100) : 0;
+    return {
+      total: ativas.length,
+      abertas: ativas.filter(r => r.status === "Aberta").length,
+      andamento: ativas.filter(r => ["Encaminhada", "Em análise", "Aguardando retorno", "Em tratativa"].includes(r.status)).length,
+      encerradas,
+      atraso: ativas.filter(emAtraso).length,
+      criticas: ativas.filter(r => r.prioridade === "Crítica" && r.status !== "Encerrada").length,
+      tmedio: tmedio.toFixed(1),
+      txResol,
+      canceladas: base.filter(r => r.cancelada).length
+    };
+  }, [ativas, base]);
+
+  function agrupar(arr, keyFn) { const m = {}; arr.forEach(x => { const k = keyFn(x) || "—"; m[k] = (m[k] || 0) + 1; }); return m; }
+
+  const dados = React.useMemo(() => {
+    const porSetor = agrupar(ativas, r => r.setor);
+    const porCategoria = agrupar(ativas, r => r.categoria);
+    const porStatus = agrupar(ativas, r => r.status);
+    const porMes = {};
+    ativas.forEach(r => { const mes = (r.data_hora || "").slice(0, 7); if (mes) porMes[mes] = (porMes[mes] || 0) + 1; });
+    const atrasoSetor = {};
+    ativas.filter(emAtraso).forEach(r => { const s = r.setor || "—"; atrasoSetor[s] = (atrasoSetor[s] || 0) + 1; });
+    const tempoSetor = {}; const tempoSetorN = {};
+    ativas.filter(r => r.solucao_em).forEach(r => { const d = diasEntre(r.data_hora, r.solucao_em); if (d >= 0) { const s = r.setor || "—"; tempoSetor[s] = (tempoSetor[s] || 0) + d; tempoSetorN[s] = (tempoSetorN[s] || 0) + 1; } });
+    const tempoMedioSetor = {}; Object.keys(tempoSetor).forEach(s => tempoMedioSetor[s] = +(tempoSetor[s] / tempoSetorN[s]).toFixed(1));
+    const reinc = {};
+    ativas.forEach(r => { const c = (r.cliente_nome || "—") + (r.cliente_codigo ? " (" + r.cliente_codigo + ")" : ""); reinc[c] = (reinc[c] || 0) + 1; });
+    const reincTop = Object.entries(reinc).filter(e => e[1] > 1).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    return { porSetor, porCategoria, porStatus, porMes, atrasoSetor, tempoMedioSetor, reincTop };
+  }, [ativas]);
+
+  const CORES = ["#0ea5e9", "#ef4444", "#8b5cf6", "#22c55e", "#f59e0b", "#eab308", "#dc2626", "#14b8a6", "#6366f1", "#ec4899"];
+
+  React.useEffect(() => {
+    if (loading || !window.Chart) return;
+    const Chart = window.Chart;
+    const css = getComputedStyle(document.body);
+    const tick = (css.getPropertyValue("--tx") || "#334155").trim() || "#334155";
+    Object.values(chartsRef.current).forEach(c => { try { c.destroy(); } catch (e) {} });
+    chartsRef.current = {};
+    function mk(id, type, labels, data, opt) {
+      const el = document.getElementById(id); if (!el) return;
+      const ds = Array.isArray(data[0]) ? data : [{ data, backgroundColor: type === "line" ? "rgba(14,165,233,0.15)" : CORES, borderColor: type === "line" ? "#0ea5e9" : CORES, borderWidth: type === "line" ? 2 : 0, fill: type === "line", tension: 0.3 }];
+      chartsRef.current[id] = new Chart(el.getContext("2d"), {
+        type, data: { labels, datasets: ds },
+        options: Object.assign({ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: type === "doughnut", position: "bottom", labels: { color: tick, font: { size: 11 } } } }, scales: type === "doughnut" ? {} : { x: { ticks: { color: tick, font: { size: 10 } }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: tick, precision: 0 }, grid: { color: "rgba(128,128,128,0.1)" } } } }, opt || {})
+      });
+    }
+    mk("rg_setor", "bar", Object.keys(dados.porSetor), Object.values(dados.porSetor));
+    mk("rg_cat", "bar", Object.keys(dados.porCategoria), Object.values(dados.porCategoria), { indexAxis: "y" });
+    mk("rg_mes", "line", Object.keys(dados.porMes), Object.values(dados.porMes));
+    mk("rg_status", "doughnut", Object.keys(dados.porStatus), Object.values(dados.porStatus));
+    mk("rg_tempo", "bar", Object.keys(dados.tempoMedioSetor), Object.values(dados.tempoMedioSetor));
+    mk("rg_atraso", "bar", Object.keys(dados.atrasoSetor), Object.values(dados.atrasoSetor));
+    mk("rg_reinc", "bar", dados.reincTop.map(e => e[0]), dados.reincTop.map(e => e[1]), { indexAxis: "y" });
+    return () => { Object.values(chartsRef.current).forEach(c => { try { c.destroy(); } catch (e) {} }); chartsRef.current = {}; };
+  }, [dados, loading]);
+
+  function exportExcel() {
+    const XLSX = window.XLSX; if (!XLSX) { alert("XLSX não disponível."); return; }
+    const rows = base.map(r => ({
+      Protocolo: r.protocolo, Abertura: (r.data_hora || "").slice(0, 10).split("-").reverse().join("/"),
+      Cliente: r.cliente_nome, Codigo: r.cliente_codigo, Categoria: r.categoria, Setor: r.setor,
+      Responsavel: r.responsavel, Prioridade: r.prioridade, Prazo: r.prazo ? r.prazo.split("-").reverse().join("/") : "",
+      Status: r.cancelada ? "Cancelada" : r.status, Cobrancas: r.cobrancas_n || 0,
+      Solucao: r.solucao || "", Resolvida_em: r.solucao_em ? r.solucao_em.slice(0, 10).split("-").reverse().join("/") : ""
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const res = [
+      { Indicador: "Total", Valor: kpis.total }, { Indicador: "Em aberto", Valor: kpis.abertas },
+      { Indicador: "Em andamento", Valor: kpis.andamento }, { Indicador: "Encerradas", Valor: kpis.encerradas },
+      { Indicador: "Em atraso", Valor: kpis.atraso }, { Indicador: "Críticas", Valor: kpis.criticas },
+      { Indicador: "Tempo médio resolução (dias)", Valor: kpis.tmedio }, { Indicador: "Taxa de resolução (%)", Valor: kpis.txResol },
+      { Indicador: "Canceladas", Valor: kpis.canceladas }
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(res), "Indicadores");
+    XLSX.utils.book_append_sheet(wb, ws, "Reclamações");
+    XLSX.writeFile(wb, "reclamacoes_gerencial_" + new Date().toISOString().slice(0, 10) + ".xlsx");
+  }
+
+  function exportPDF() {
+    const imgs = {};
+    ["rg_setor", "rg_cat", "rg_mes", "rg_status", "rg_tempo", "rg_atraso", "rg_reinc"].forEach(id => { const el = document.getElementById(id); if (el) { try { imgs[id] = el.toDataURL("image/png"); } catch (e) {} } });
+    const titulos = { rg_setor: "Por setor", rg_cat: "Por categoria", rg_mes: "Por mês", rg_status: "Por status", rg_tempo: "Tempo médio de resolução (dias)", rg_atraso: "Em atraso por setor", rg_reinc: "Ranking de reincidência" };
+    const periodo = (ini || fim) ? ("Período: " + (ini ? ini.split("-").reverse().join("/") : "…") + " a " + (fim ? fim.split("-").reverse().join("/") : "…")) : "Período: todos";
+    const kpiHtml = [["Total", kpis.total], ["Em aberto", kpis.abertas], ["Em andamento", kpis.andamento], ["Encerradas", kpis.encerradas], ["Em atraso", kpis.atraso], ["Críticas", kpis.criticas], ["Tempo médio (d)", kpis.tmedio], ["Taxa resolução", kpis.txResol + "%"]].map(k => "<div style='border:1px solid #ddd;border-radius:8px;padding:8px 12px;min-width:110px'><div style='font-size:11px;color:#666;text-transform:uppercase'>" + k[0] + "</div><div style='font-size:22px;font-weight:800'>" + k[1] + "</div></div>").join("");
+    const chartsHtml = Object.keys(imgs).map(id => "<div style='margin:10px 0;break-inside:avoid'><div style='font-weight:700;font-size:13px;margin-bottom:4px'>" + titulos[id] + "</div><img src='" + imgs[id] + "' style='width:100%;max-width:680px;border:1px solid #eee;border-radius:6px'/></div>").join("");
+    const html = "<html><head><meta charset='utf-8'><title>Relatório de Reclamações</title></head><body style='font-family:Arial,sans-serif;padding:24px;color:#111'>" +
+      "<h1 style='font-size:20px'>Relatório Gerencial de Reclamações</h1>" +
+      "<div style='color:#666;font-size:12px;margin-bottom:14px'>" + periodo + " · Gerado em " + new Date().toLocaleString("pt-BR") + "</div>" +
+      "<div style='display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px'>" + kpiHtml + "</div>" + chartsHtml +
+      "<script>window.onload=function(){setTimeout(function(){window.print();},400);}<\/script></body></html>";
+    const w = window.open("", "_blank");
+    if (!w) { alert("Permita pop-ups para gerar o PDF (impressão)."); return; }
+    w.document.write(html); w.document.close();
+  }
+
+  const inputStyle = { padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--card)", color: "var(--tx)", fontSize: 13 };
+
+  function kpi(label, val, cor, sufixo) {
+    return <div style={{ flex: "1 1 120px", minWidth: 115, background: "var(--card)", border: "1px solid var(--border)", borderLeft: "4px solid " + cor, borderRadius: 10, padding: "12px 14px" }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "rgba(var(--ink),0.5)", textTransform: "uppercase", letterSpacing: ".04em" }}>{label}</div>
+      <div style={{ fontSize: 25, fontWeight: 800, color: cor }}>{val}{sufixo || ""}</div>
+    </div>;
+  }
+  function chartCard(titulo, id, altura) {
+    return <Card>
+      <div style={{ padding: "12px 14px" }}>
+        <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 8 }}>{titulo}</div>
+        <div style={{ height: altura || 240 }}><canvas id={id}></canvas></div>
+      </div>
+    </Card>;
+  }
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
+        <div>
+          <div style={{ fontWeight: 800, fontSize: 19 }}>📊 Reclamações — Dashboard Gerencial</div>
+          <div style={{ fontSize: 12.5, color: "rgba(var(--ink),0.5)" }}>Indicadores, gráficos e relatórios de reclamações</div>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, color: "rgba(var(--ink),0.5)" }}>De</span>
+          <input type="date" value={ini} onChange={e => setIni(e.target.value)} style={inputStyle} />
+          <span style={{ fontSize: 12, color: "rgba(var(--ink),0.5)" }}>Até</span>
+          <input type="date" value={fim} onChange={e => setFim(e.target.value)} style={inputStyle} />
+          <button onClick={exportExcel} style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "#16a34a", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>⬇ Excel</button>
+          <button onClick={exportPDF} style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>⬇ PDF</button>
+        </div>
+      </div>
+
+      {loading ? <Card><div style={{ padding: 30, textAlign: "center", color: "rgba(var(--ink),0.4)" }}>Carregando…</div></Card> : <div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
+          {kpi("Total", kpis.total, "#0ea5e9")}
+          {kpi("Em aberto", kpis.abertas, "#ef4444")}
+          {kpi("Em andamento", kpis.andamento, "#8b5cf6")}
+          {kpi("Encerradas", kpis.encerradas, "#22c55e")}
+          {kpi("Em atraso", kpis.atraso, "#f59e0b")}
+          {kpi("Críticas", kpis.criticas, "#dc2626")}
+          {kpi("Tempo médio", kpis.tmedio, "#14b8a6", "d")}
+          {kpi("Taxa resolução", kpis.txResol, "#6366f1", "%")}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 12 }}>
+          {chartCard("Reclamações por setor", "rg_setor")}
+          {chartCard("Reclamações por categoria", "rg_cat")}
+          {chartCard("Evolução por mês", "rg_mes")}
+          {chartCard("Distribuição por status", "rg_status")}
+          {chartCard("Tempo médio de resolução por setor (dias)", "rg_tempo")}
+          {chartCard("Reclamações em atraso por setor", "rg_atraso")}
+        </div>
+        <div style={{ marginTop: 12 }}>
+          {chartCard("Ranking de reincidência (clientes com mais de 1 reclamação)", "rg_reinc", 320)}
+        </div>
+        {ativas.length === 0 && <Card><div style={{ padding: 24, textAlign: "center", color: "rgba(var(--ink),0.4)" }}>Sem reclamações no período selecionado.</div></Card>}
+      </div>}
+    </div>
+  );
+}
+
+
 function BuscarChipTab({ supabaseClient }) {
   const selR = { padding:"8px 12px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:"var(--card)", color:"var(--tx)", fontSize:13, cursor:"pointer" };
   const [chip, setChip] = useState("");
@@ -8294,7 +8492,7 @@ const TAB_SUBTITLES={
   importacao:"Importação de planilhas e integração Segware",
   usuarios:"Gestão de usuários do sistema",
 };
-const SIDEBAR_NAV=[{standalone:true,key:"reclamacoes",label:"Gestão de Reclamações",icon:"📣",accent:"#f43f5e"},
+const SIDEBAR_NAV=[{standalone:true,key:"reclamacoes",label:"Gestão de Reclamações",icon:"📣",accent:"#f43f5e"},{standalone:true,key:"reclamacoesGerencial",label:"Reclamações — Gerencial",icon:"📊",accent:"#6366f1"},
   { standalone:true, key:"dashboard", label:"Dashboard", icon:"📊" },
   { groupKey:"operacao", groupLabel:"Operação", groupIcon:"🚦", items:[
     { key:"central", label:"Central", icon:"🎧", accent:"#0ea5e9" },
@@ -8920,6 +9118,7 @@ function App() {
       {aba==="rotasDeslig"&&<RotasDesligTab supabaseClient={supabaseClient} />}
       {aba==="buscarChip"&&<BuscarChipTab supabaseClient={supabaseClient} />}
             {aba==="reclamacoes"&&<ReclamacoesTab supabaseClient={supabaseClient} usuario={usuario} isAdmin={isAdmin} />}
+            {aba==="reclamacoesGerencial"&&<ReclamacoesGerencial supabaseClient={supabaseClient} usuario={usuario} />}
       {aba==="equipamentos"&&<EquipamentosTab supabaseClient={supabaseClient} usuario={usuario} />}
       {aba==="importacao"&&isAdmin&&<ImportTab onImportClients={handleImportClients} onImportDispatches={handleImportDispatches} onImportEventosSaude={handleImportEventosSaude} clients={clients} dispatches={dispatches} eventosSaude={eventosSaude} supabaseClient={supabaseClient} onRefresh={carregarDados}
         confirmLimparDesl={confirmLimparDesl} setConfirmLimparDesl={setConfirmLimparDesl} confirmTextDesl={confirmTextDesl} setConfirmTextDesl={setConfirmTextDesl} handleLimparDeslocamentos={handleLimparDeslocamentos}
