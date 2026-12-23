@@ -6653,6 +6653,378 @@ function EquipamentosTab({ supabaseClient, usuario }) {
   );
 }
 
+function RecBadge({ texto, cor }) {
+  return <span style={{ background: cor + "22", color: cor, border: "1px solid " + cor + "55", borderRadius: 99, padding: "2px 10px", fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}>{texto}</span>;
+}
+
+function ReclamacoesTab({ supabaseClient, usuario, isAdmin }) {
+  const uname = (usuario && (usuario.nome || usuario.email)) || "usuário";
+  const [recs, setRecs] = React.useState([]);
+  const [cats, setCats] = React.useState([]);
+  const [setores, setSetores] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [sel, setSel] = React.useState(null);
+  const [novaOpen, setNovaOpen] = React.useState(false);
+  const [f, setF] = React.useState({ busca: "", status: "", setor: "", prioridade: "", categoria: "", responsavel: "", ini: "", fim: "" });
+
+  const PRIOS = ["Baixa", "Média", "Alta", "Crítica"];
+  const STATUS = ["Aberta", "Encaminhada", "Em análise", "Aguardando retorno", "Em tratativa", "Resolvida", "Encerrada"];
+  const CANAIS = ["Telefone", "WhatsApp", "E-mail", "Comercial", "Outros"];
+  const prioCor = { "Baixa": "#64748b", "Média": "#0ea5e9", "Alta": "#f59e0b", "Crítica": "#ef4444" };
+  const statusCor = { "Aberta": "#ef4444", "Encaminhada": "#f59e0b", "Em análise": "#8b5cf6", "Aguardando retorno": "#eab308", "Em tratativa": "#0ea5e9", "Resolvida": "#22c55e", "Encerrada": "#64748b" };
+
+  async function carregar() {
+    setLoading(true);
+    const r = await supabaseClient.from("reclamacoes").select("*").order("created_at", { ascending: false });
+    const c = await supabaseClient.from("reclamacao_categorias").select("*").eq("ativo", true).order("ordem");
+    const s = await supabaseClient.from("reclamacao_setores").select("*").eq("ativo", true).order("ordem");
+    setRecs(r.data || []); setCats(c.data || []); setSetores(s.data || []); setLoading(false);
+  }
+  React.useEffect(() => { carregar(); }, []);
+
+  function prazoInfo(rec) {
+    if (!rec.prazo || rec.status === "Resolvida" || rec.status === "Encerrada") return { label: "—", cor: "#64748b", key: "none" };
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const p = new Date(rec.prazo + "T00:00:00");
+    const dias = Math.round((p - hoje) / 864e5);
+    if (dias < 0) return { label: "Em atraso (" + (-dias) + "d)", cor: "#ef4444", key: "atraso" };
+    if (dias <= 2) return { label: "A vencer (" + dias + "d)", cor: "#f59e0b", key: "vencer" };
+    return { label: "No prazo (" + dias + "d)", cor: "#22c55e", key: "ok" };
+  }
+
+  const filt = React.useMemo(() => recs.filter(r => {
+    if (r.cancelada) return f.status === "Canceladas";
+    if (f.status && f.status !== "Canceladas" && r.status !== f.status) return false;
+    if (f.setor && r.setor !== f.setor) return false;
+    if (f.prioridade && r.prioridade !== f.prioridade) return false;
+    if (f.categoria && r.categoria !== f.categoria) return false;
+    if (f.responsavel && !((r.responsavel || "").toLowerCase().includes(f.responsavel.toLowerCase()))) return false;
+    if (f.ini && (r.data_hora || "") < f.ini) return false;
+    if (f.fim && (r.data_hora || "") > f.fim + "T23:59:59") return false;
+    if (f.busca) { const q = f.busca.toLowerCase(); const hay = [r.protocolo, r.cliente_nome, r.cliente_codigo, r.descricao, r.categoria, r.setor, r.responsavel].join(" ").toLowerCase(); if (!hay.includes(q)) return false; }
+    return true;
+  }), [recs, f]);
+
+  const ind = React.useMemo(() => {
+    const a = recs.filter(r => !r.cancelada);
+    const atraso = a.filter(r => prazoInfo(r).key === "atraso").length;
+    return {
+      total: a.length,
+      abertas: a.filter(r => r.status === "Aberta").length,
+      andamento: a.filter(r => ["Encaminhada", "Em análise", "Aguardando retorno", "Em tratativa"].includes(r.status)).length,
+      resolvidas: a.filter(r => r.status === "Resolvida").length,
+      encerradas: a.filter(r => r.status === "Encerrada").length,
+      criticas: a.filter(r => r.prioridade === "Crítica" && r.status !== "Encerrada").length,
+      aguardando: a.filter(r => r.status === "Aguardando retorno").length,
+      atraso
+    };
+  }, [recs]);
+
+  const inputStyle = { width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--card)", color: "var(--tx)", fontSize: 13 };
+  const labelStyle = { fontSize: 11.5, fontWeight: 700, color: "rgba(var(--ink),0.5)", marginBottom: 4, display: "block" };
+  const selStyle = { ...inputStyle, cursor: "pointer" };
+
+  function kpi(label, val, cor) {
+    return <div style={{ flex: "1 1 130px", minWidth: 120, background: "var(--card)", border: "1px solid var(--border)", borderLeft: "4px solid " + cor, borderRadius: 10, padding: "12px 14px" }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "rgba(var(--ink),0.5)", textTransform: "uppercase", letterSpacing: ".04em" }}>{label}</div>
+      <div style={{ fontSize: 26, fontWeight: 800, color: cor }}>{val}</div>
+    </div>;
+  }
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
+        <div>
+          <div style={{ fontWeight: 800, fontSize: 19 }}>📣 Gestão de Reclamações</div>
+          <div style={{ fontSize: 12.5, color: "rgba(var(--ink),0.5)" }}>Controle e cobrança das reclamações do Monitoramento</div>
+        </div>
+        <button onClick={() => setNovaOpen(true)} style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "#ef4444", color: "#fff", fontWeight: 800, fontSize: 14, cursor: "pointer" }}>➕ Nova Reclamação</button>
+      </div>
+
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
+        {kpi("Total", ind.total, "#0ea5e9")}
+        {kpi("Em aberto", ind.abertas, "#ef4444")}
+        {kpi("Em andamento", ind.andamento, "#8b5cf6")}
+        {kpi("Resolvidas", ind.resolvidas, "#22c55e")}
+        {kpi("Em atraso", ind.atraso, "#f59e0b")}
+        {kpi("Críticas", ind.criticas, "#dc2626")}
+        {kpi("Aguard. retorno", ind.aguardando, "#eab308")}
+      </div>
+
+      <Card style={{ marginBottom: 14 }}>
+        <div style={{ padding: "12px 14px", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ flex: "2 1 220px" }}><label style={labelStyle}>Pesquisar</label><input value={f.busca} onChange={e => setF({ ...f, busca: e.target.value })} placeholder="protocolo, cliente, descrição…" style={inputStyle} /></div>
+          <div style={{ flex: "1 1 120px" }}><label style={labelStyle}>Status</label><select value={f.status} onChange={e => setF({ ...f, status: e.target.value })} style={selStyle}><option value="">Todos</option>{STATUS.map(s => <option key={s} value={s}>{s}</option>)}<option value="Canceladas">Canceladas</option></select></div>
+          <div style={{ flex: "1 1 120px" }}><label style={labelStyle}>Setor</label><select value={f.setor} onChange={e => setF({ ...f, setor: e.target.value })} style={selStyle}><option value="">Todos</option>{setores.map(s => <option key={s.id} value={s.nome}>{s.nome}</option>)}</select></div>
+          <div style={{ flex: "1 1 110px" }}><label style={labelStyle}>Prioridade</label><select value={f.prioridade} onChange={e => setF({ ...f, prioridade: e.target.value })} style={selStyle}><option value="">Todas</option>{PRIOS.map(p => <option key={p} value={p}>{p}</option>)}</select></div>
+          <div style={{ flex: "1 1 140px" }}><label style={labelStyle}>Categoria</label><select value={f.categoria} onChange={e => setF({ ...f, categoria: e.target.value })} style={selStyle}><option value="">Todas</option>{cats.map(c => <option key={c.id} value={c.nome}>{c.nome}</option>)}</select></div>
+          <div style={{ flex: "1 1 110px" }}><label style={labelStyle}>Responsável</label><input value={f.responsavel} onChange={e => setF({ ...f, responsavel: e.target.value })} style={inputStyle} /></div>
+          <div style={{ flex: "1 1 120px" }}><label style={labelStyle}>De</label><input type="date" value={f.ini} onChange={e => setF({ ...f, ini: e.target.value })} style={inputStyle} /></div>
+          <div style={{ flex: "1 1 120px" }}><label style={labelStyle}>Até</label><input type="date" value={f.fim} onChange={e => setF({ ...f, fim: e.target.value })} style={inputStyle} /></div>
+          <button onClick={() => setF({ busca: "", status: "", setor: "", prioridade: "", categoria: "", responsavel: "", ini: "", fim: "" })} style={{ padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--card)", color: "var(--tx)", fontSize: 12.5, cursor: "pointer" }}>Limpar</button>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+            <thead><tr style={{ textAlign: "left", color: "rgba(var(--ink),0.5)", borderBottom: "1px solid var(--border)" }}>
+              {["Protocolo", "Abertura", "Cliente", "Categoria", "Setor", "Responsável", "Prioridade", "Prazo", "Status", "Cobranças", ""].map(h => <th key={h} style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>{h}</th>)}
+            </tr></thead>
+            <tbody>
+              {loading && <tr><td colSpan={11} style={{ padding: 24, textAlign: "center", color: "rgba(var(--ink),0.4)" }}>Carregando…</td></tr>}
+              {!loading && filt.length === 0 && <tr><td colSpan={11} style={{ padding: 24, textAlign: "center", color: "rgba(var(--ink),0.4)" }}>Nenhuma reclamação encontrada.</td></tr>}
+              {filt.map(r => { const pi = prazoInfo(r); return (
+                <tr key={r.id} onClick={() => setSel(r)} style={{ borderBottom: "1px solid rgba(var(--ink),0.06)", cursor: "pointer" }}>
+                  <td style={{ padding: "9px 10px", fontWeight: 700, fontFamily: "monospace" }}>{r.protocolo}{r.cobrancas_n > 1 && <span title="mais de uma cobrança" style={{ marginLeft: 5 }}>🔴</span>}</td>
+                  <td style={{ padding: "9px 10px", whiteSpace: "nowrap" }}>{(r.data_hora || "").slice(0, 10).split("-").reverse().join("/")}</td>
+                  <td style={{ padding: "9px 10px" }}>{r.cliente_nome}{r.cliente_codigo ? " (" + r.cliente_codigo + ")" : ""}</td>
+                  <td style={{ padding: "9px 10px" }}>{r.categoria || "—"}</td>
+                  <td style={{ padding: "9px 10px" }}>{r.setor || "—"}</td>
+                  <td style={{ padding: "9px 10px" }}>{r.responsavel || <span style={{ color: "#f59e0b" }}>sem resp.</span>}</td>
+                  <td style={{ padding: "9px 10px" }}><RecBadge texto={r.prioridade} cor={prioCor[r.prioridade] || "#64748b"} /></td>
+                  <td style={{ padding: "9px 10px" }}><span style={{ color: pi.cor, fontWeight: 600, fontSize: 11.5 }}>{pi.label}</span></td>
+                  <td style={{ padding: "9px 10px" }}>{r.cancelada ? <RecBadge texto="Cancelada" cor="#64748b" /> : <RecBadge texto={r.status} cor={statusCor[r.status] || "#64748b"} />}</td>
+                  <td style={{ padding: "9px 10px", textAlign: "center" }}>{r.cobrancas_n || 0}</td>
+                  <td style={{ padding: "9px 10px", color: "#0ea5e9" }}>abrir ›</td>
+                </tr>); })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {novaOpen && <NovaReclamacaoModal supabaseClient={supabaseClient} cats={cats} setores={setores} PRIOS={PRIOS} CANAIS={CANAIS} uname={uname} onClose={() => setNovaOpen(false)} onSaved={() => { setNovaOpen(false); carregar(); }} inputStyle={inputStyle} labelStyle={labelStyle} selStyle={selStyle} />}
+      {sel && <DetalheReclamacao supabaseClient={supabaseClient} rec={sel} setores={setores} STATUS={STATUS} statusCor={statusCor} prioCor={prioCor} uname={uname} prazoInfo={prazoInfo} onClose={() => setSel(null)} onChanged={() => carregar()} inputStyle={inputStyle} labelStyle={labelStyle} selStyle={selStyle} />}
+    </div>
+  );
+}
+
+function NovaReclamacaoModal({ supabaseClient, cats, setores, PRIOS, CANAIS, uname, onClose, onSaved, inputStyle, labelStyle, selStyle }) {
+  const [v, setV] = React.useState({ cliente_codigo: "", cliente_nome: "", data_hora: new Date().toISOString().slice(0, 16), recebido_por: uname, canal: "Telefone", categoria: "", descricao: "", setor: "", responsavel: "", prioridade: "Média", prazo: "" });
+  const [files, setFiles] = React.useState([]);
+  const [saving, setSaving] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  async function salvar() {
+    if (!v.cliente_nome.trim()) { setErr("Informe o nome do cliente."); return; }
+    if (!v.descricao.trim()) { setErr("Descreva a reclamação."); return; }
+    setSaving(true); setErr("");
+    const payload = { ...v, data_hora: v.data_hora ? new Date(v.data_hora).toISOString() : new Date().toISOString(), prazo: v.prazo || null, criado_por: uname, status: "Aberta" };
+    const { data, error } = await supabaseClient.from("reclamacoes").insert(payload).select().single();
+    if (error) { setErr("Erro ao salvar: " + error.message); setSaving(false); return; }
+    await supabaseClient.from("reclamacao_movimentacoes").insert({ reclamacao_id: data.id, tipo: "abertura", detalhe: "Reclamação registrada", usuario: uname });
+    for (const file of files) {
+      try {
+        const path = data.id + "/" + Date.now() + "_" + file.name.replace(/[^A-Za-z0-9._-]/g, "_");
+        const up = await supabaseClient.storage.from("reclamacoes").upload(path, file);
+        if (!up.error) await supabaseClient.from("reclamacao_anexos").insert({ reclamacao_id: data.id, origem: "reclamacao", nome: file.name, path: path, tipo: file.type, tamanho: file.size, usuario: uname });
+      } catch (e) {}
+    }
+    setSaving(false); onSaved();
+  }
+  return <ModalWrap onClose={onClose} titulo="Nova Reclamação">
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+      <div><label style={labelStyle}>Código do cliente</label><input value={v.cliente_codigo} onChange={e => setV({ ...v, cliente_codigo: e.target.value })} style={inputStyle} /></div>
+      <div><label style={labelStyle}>Cliente / empresa *</label><input value={v.cliente_nome} onChange={e => setV({ ...v, cliente_nome: e.target.value })} style={inputStyle} /></div>
+      <div><label style={labelStyle}>Data e hora</label><input type="datetime-local" value={v.data_hora} onChange={e => setV({ ...v, data_hora: e.target.value })} style={inputStyle} /></div>
+      <div><label style={labelStyle}>Recebido por</label><input value={v.recebido_por} onChange={e => setV({ ...v, recebido_por: e.target.value })} style={inputStyle} /></div>
+      <div><label style={labelStyle}>Canal</label><select value={v.canal} onChange={e => setV({ ...v, canal: e.target.value })} style={selStyle}>{CANAIS.map(c => <option key={c}>{c}</option>)}</select></div>
+      <div><label style={labelStyle}>Categoria</label><select value={v.categoria} onChange={e => setV({ ...v, categoria: e.target.value })} style={selStyle}><option value="">Selecione…</option>{cats.map(c => <option key={c.id} value={c.nome}>{c.nome}</option>)}</select></div>
+      <div><label style={labelStyle}>Setor responsável</label><select value={v.setor} onChange={e => setV({ ...v, setor: e.target.value })} style={selStyle}><option value="">Selecione…</option>{setores.map(s => <option key={s.id} value={s.nome}>{s.nome}</option>)}</select></div>
+      <div><label style={labelStyle}>Responsável pelo tratamento</label><input value={v.responsavel} onChange={e => setV({ ...v, responsavel: e.target.value })} style={inputStyle} /></div>
+      <div><label style={labelStyle}>Prioridade</label><select value={v.prioridade} onChange={e => setV({ ...v, prioridade: e.target.value })} style={selStyle}>{PRIOS.map(p => <option key={p}>{p}</option>)}</select></div>
+      <div><label style={labelStyle}>Prazo para resolução</label><input type="date" value={v.prazo} onChange={e => setV({ ...v, prazo: e.target.value })} style={inputStyle} /></div>
+    </div>
+    <div style={{ marginTop: 12 }}><label style={labelStyle}>Descrição detalhada *</label><textarea value={v.descricao} onChange={e => setV({ ...v, descricao: e.target.value })} style={{ ...inputStyle, minHeight: 90, resize: "vertical" }} /></div>
+    <div style={{ marginTop: 12 }}><label style={labelStyle}>Anexar evidências (prints, fotos, PDFs…)</label><input type="file" multiple onChange={e => setFiles([...e.target.files])} style={{ fontSize: 12.5 }} />{files.length > 0 && <div style={{ fontSize: 11.5, color: "rgba(var(--ink),0.5)", marginTop: 4 }}>{files.length} arquivo(s) selecionado(s)</div>}</div>
+    {err && <div style={{ color: "#ef4444", fontSize: 12.5, marginTop: 10 }}>{err}</div>}
+    <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
+      <button onClick={onClose} style={{ padding: "9px 16px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--card)", color: "var(--tx)", cursor: "pointer" }}>Cancelar</button>
+      <button onClick={salvar} disabled={saving} style={{ padding: "9px 18px", borderRadius: 8, border: "none", background: "#ef4444", color: "#fff", fontWeight: 700, cursor: "pointer" }}>{saving ? "Salvando…" : "Registrar reclamação"}</button>
+    </div>
+  </ModalWrap>;
+}
+
+function ModalWrap({ titulo, onClose, children }) {
+  return <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 9999, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "30px 16px", overflowY: "auto" }}>
+    <div onClick={e => e.stopPropagation()} style={{ background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: 14, width: "100%", maxWidth: 820, padding: 24 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+        <div style={{ fontWeight: 800, fontSize: 17 }}>{titulo}</div>
+        <button onClick={onClose} style={{ background: "transparent", border: "none", color: "var(--tx)", fontSize: 20, cursor: "pointer" }}>✕</button>
+      </div>
+      {children}
+    </div>
+  </div>;
+}
+
+function DetalheReclamacao({ supabaseClient, rec, setores, STATUS, statusCor, prioCor, uname, prazoInfo, onClose, onChanged, inputStyle, labelStyle, selStyle }) {
+  const [movs, setMovs] = React.useState([]);
+  const [cobs, setCobs] = React.useState([]);
+  const [anx, setAnx] = React.useState([]);
+  const [r, setR] = React.useState(rec);
+  const [novaCob, setNovaCob] = React.useState({ cobrado_setor: rec.setor || "", recebido_por: "", solicitacao: "", nova_data: "" });
+  const [resposta, setResposta] = React.useState({});
+  const [busy, setBusy] = React.useState(false);
+
+  async function recarregar() {
+    const m = await supabaseClient.from("reclamacao_movimentacoes").select("*").eq("reclamacao_id", rec.id).order("created_at");
+    const c = await supabaseClient.from("reclamacao_cobrancas").select("*").eq("reclamacao_id", rec.id).order("created_at");
+    const a = await supabaseClient.from("reclamacao_anexos").select("*").eq("reclamacao_id", rec.id).order("created_at");
+    const rr = await supabaseClient.from("reclamacoes").select("*").eq("id", rec.id).single();
+    setMovs(m.data || []); setCobs(c.data || []); setAnx(a.data || []); if (rr.data) setR(rr.data);
+  }
+  React.useEffect(() => { recarregar(); }, []);
+
+  async function mov(tipo, de, para, detalhe) { await supabaseClient.from("reclamacao_movimentacoes").insert({ reclamacao_id: rec.id, tipo, de, para, detalhe, usuario: uname }); }
+  async function patch(campos) { await supabaseClient.from("reclamacoes").update(campos).eq("id", rec.id); }
+
+  async function mudarStatus(novo) {
+    if (novo === r.status) return; setBusy(true);
+    await patch({ status: novo });
+    await mov("status", r.status, novo, "Status alterado");
+    await recarregar(); onChanged(); setBusy(false);
+  }
+  async function transferir(novoSetor) {
+    if (!novoSetor || novoSetor === r.setor) return; setBusy(true);
+    const motivo = prompt("Motivo da transferência de setor (opcional):") || "";
+    await patch({ setor: novoSetor });
+    await mov("transfer", r.setor || "—", novoSetor, motivo);
+    await recarregar(); onChanged(); setBusy(false);
+  }
+  async function trocarResp() {
+    const novo = prompt("Novo responsável:", r.responsavel || ""); if (novo == null) return; setBusy(true);
+    await patch({ responsavel: novo });
+    await mov("responsavel", r.responsavel || "—", novo, "Responsável alterado");
+    await recarregar(); onChanged(); setBusy(false);
+  }
+  async function registrarSolucao() {
+    const sol = prompt("Descreva a solução apresentada:"); if (!sol) return; setBusy(true);
+    await patch({ solucao: sol, solucao_em: new Date().toISOString(), status: "Resolvida" });
+    await mov("solucao", null, null, sol); await recarregar(); onChanged(); setBusy(false);
+  }
+  async function encerrar() {
+    if (!confirm("Validar e encerrar esta reclamação?")) return; setBusy(true);
+    await patch({ status: "Encerrada", encerrado_por: uname, encerrado_em: new Date().toISOString() });
+    await mov("encerramento", null, null, "Reclamação encerrada e validada"); await recarregar(); onChanged(); setBusy(false);
+  }
+  async function cancelar() {
+    const m = prompt("Motivo do cancelamento (obrigatório):"); if (!m) return; setBusy(true);
+    await patch({ cancelada: true, cancel_motivo: m });
+    await mov("cancelamento", null, null, m); await recarregar(); onChanged(); setBusy(false);
+  }
+  async function salvarCobranca() {
+    if (!novaCob.solicitacao.trim()) { alert("Descreva o que foi solicitado na cobrança."); return; }
+    setBusy(true);
+    await supabaseClient.from("reclamacao_cobrancas").insert({ reclamacao_id: rec.id, cobrado_setor: novaCob.cobrado_setor, recebido_por: novaCob.recebido_por, solicitacao: novaCob.solicitacao, nova_data: novaCob.nova_data || null, usuario: uname });
+    await supabaseClient.from("reclamacoes").update({ cobrancas_n: (r.cobrancas_n || 0) + 1 }).eq("id", rec.id);
+    await mov("cobranca", null, null, "Cobrança ao setor " + (novaCob.cobrado_setor || "") + ": " + novaCob.solicitacao);
+    setNovaCob({ cobrado_setor: r.setor || "", recebido_por: "", solicitacao: "", nova_data: "" });
+    await recarregar(); onChanged(); setBusy(false);
+  }
+  async function responderCob(cob) {
+    const txt = resposta[cob.id]; if (!txt) return; setBusy(true);
+    await supabaseClient.from("reclamacao_cobrancas").update({ resposta: txt, resposta_em: new Date().toISOString() }).eq("id", cob.id);
+    await mov("resposta", null, null, "Resposta da cobrança: " + txt);
+    setResposta({ ...resposta, [cob.id]: "" }); await recarregar(); setBusy(false);
+  }
+  async function uploadAnexo(e) {
+    const fs = [...e.target.files]; if (!fs.length) return; setBusy(true);
+    for (const file of fs) {
+      try {
+        const path = rec.id + "/" + Date.now() + "_" + file.name.replace(/[^A-Za-z0-9._-]/g, "_");
+        const up = await supabaseClient.storage.from("reclamacoes").upload(path, file);
+        if (!up.error) await supabaseClient.from("reclamacao_anexos").insert({ reclamacao_id: rec.id, nome: file.name, path, tipo: file.type, tamanho: file.size, usuario: uname });
+      } catch (x) {}
+    }
+    e.target.value = ""; await recarregar(); setBusy(false);
+  }
+  async function verAnexo(a) {
+    const { data } = await supabaseClient.storage.from("reclamacoes").createSignedUrl(a.path, 300);
+    if (data && data.signedUrl) window.open(data.signedUrl, "_blank");
+  }
+
+  const pi = prazoInfo(r);
+  const movLabel = { abertura: "📝 Aberta", status: "🔄 Status", transfer: "↔️ Transferência", responsavel: "👤 Responsável", cobranca: "📢 Cobrança", resposta: "💬 Resposta", solucao: "✅ Solução", encerramento: "🏁 Encerramento", cancelamento: "🚫 Cancelamento", nota: "🗒️ Nota" };
+  function fmt(dt) { if (!dt) return ""; const d = new Date(dt); return d.toLocaleDateString("pt-BR") + " " + d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); }
+
+  return <ModalWrap titulo={"Reclamação " + (r.protocolo || "")} onClose={onClose}>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+      {r.cancelada ? <RecBadge texto="Cancelada" cor="#64748b" /> : <RecBadge texto={r.status} cor={statusCor[r.status] || "#64748b"} />}
+      <RecBadge texto={r.prioridade} cor={prioCor[r.prioridade] || "#64748b"} />
+      <RecBadge texto={pi.label} cor={pi.cor} />
+      {(r.cobrancas_n || 0) > 1 && <RecBadge texto={(r.cobrancas_n) + " cobranças sem solução"} cor="#dc2626" />}
+    </div>
+
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 13, background: "var(--card)", border: "1px solid var(--border)", borderRadius: 10, padding: 14, marginBottom: 14 }}>
+      <div><b>Cliente:</b> {r.cliente_nome} {r.cliente_codigo ? "(" + r.cliente_codigo + ")" : ""}</div>
+      <div><b>Abertura:</b> {fmt(r.data_hora)}</div>
+      <div><b>Canal:</b> {r.canal || "—"}</div>
+      <div><b>Recebido por:</b> {r.recebido_por || "—"}</div>
+      <div><b>Categoria:</b> {r.categoria || "—"}</div>
+      <div><b>Setor:</b> {r.setor || "—"}</div>
+      <div><b>Responsável:</b> {r.responsavel || "—"}</div>
+      <div><b>Prazo:</b> {r.prazo ? r.prazo.split("-").reverse().join("/") : "—"}</div>
+      <div style={{ gridColumn: "1 / span 2" }}><b>Descrição:</b> {r.descricao}</div>
+      {r.solucao && <div style={{ gridColumn: "1 / span 2", color: "#22c55e" }}><b>Solução:</b> {r.solucao}</div>}
+      {r.cancelada && <div style={{ gridColumn: "1 / span 2", color: "#ef4444" }}><b>Cancelada:</b> {r.cancel_motivo}</div>}
+    </div>
+
+    {!r.cancelada && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+      <select value={r.status} disabled={busy} onChange={e => mudarStatus(e.target.value)} style={{ ...selStyle, width: "auto" }}>{STATUS.map(s => <option key={s}>{s}</option>)}</select>
+      <select value={r.setor || ""} disabled={busy} onChange={e => transferir(e.target.value)} style={{ ...selStyle, width: "auto" }}><option value="">Transferir setor…</option>{setores.map(s => <option key={s.id} value={s.nome}>{s.nome}</option>)}</select>
+      <button onClick={trocarResp} disabled={busy} style={btnMini()}>👤 Responsável</button>
+      <button onClick={registrarSolucao} disabled={busy} style={btnMini("#22c55e")}>✅ Registrar solução</button>
+      <button onClick={encerrar} disabled={busy} style={btnMini("#0ea5e9")}>🏁 Encerrar</button>
+      <button onClick={cancelar} disabled={busy} style={btnMini("#ef4444")}>🚫 Cancelar</button>
+    </div>}
+
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+      <div>
+        <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 8 }}>📢 Histórico de cobranças ({cobs.length})</div>
+        <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 10, padding: 12, marginBottom: 10 }}>
+          <input placeholder="Recebido por (quem no setor)" value={novaCob.recebido_por} onChange={e => setNovaCob({ ...novaCob, recebido_por: e.target.value })} style={{ ...inputStyle, marginBottom: 6 }} />
+          <textarea placeholder="O que foi solicitado…" value={novaCob.solicitacao} onChange={e => setNovaCob({ ...novaCob, solicitacao: e.target.value })} style={{ ...inputStyle, minHeight: 50, marginBottom: 6 }} />
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <input type="date" value={novaCob.nova_data} onChange={e => setNovaCob({ ...novaCob, nova_data: e.target.value })} style={{ ...inputStyle, flex: 1 }} title="Nova data de retorno" />
+            <button onClick={salvarCobranca} disabled={busy} style={btnMini("#f59e0b")}>+ Cobrar</button>
+          </div>
+        </div>
+        {cobs.map((c, i) => <div key={c.id} style={{ borderLeft: "3px solid #f59e0b", padding: "6px 10px", marginBottom: 8, background: "rgba(var(--ink),0.03)", borderRadius: 6 }}>
+          <div style={{ fontSize: 11, color: "rgba(var(--ink),0.5)" }}>Cobrança {i + 1} · {fmt(c.created_at)} · por {c.usuario}</div>
+          <div style={{ fontSize: 12.5 }}><b>Setor:</b> {c.cobrado_setor || "—"} {c.recebido_por ? "· recebido por " + c.recebido_por : ""}</div>
+          <div style={{ fontSize: 12.5 }}>{c.solicitacao}</div>
+          {c.nova_data && <div style={{ fontSize: 11.5, color: "#f59e0b" }}>Nova data: {c.nova_data.split("-").reverse().join("/")}</div>}
+          {c.resposta ? <div style={{ fontSize: 12, color: "#22c55e", marginTop: 3 }}>↳ Resposta ({fmt(c.resposta_em)}): {c.resposta}</div> :
+            <div style={{ display: "flex", gap: 4, marginTop: 4 }}><input placeholder="Registrar resposta…" value={resposta[c.id] || ""} onChange={e => setResposta({ ...resposta, [c.id]: e.target.value })} style={{ ...inputStyle, flex: 1, fontSize: 12 }} /><button onClick={() => responderCob(c)} style={btnMini("#22c55e")}>↳</button></div>}
+        </div>)}
+        {cobs.length === 0 && <div style={{ fontSize: 12, color: "rgba(var(--ink),0.4)" }}>Nenhuma cobrança ainda.</div>}
+      </div>
+
+      <div>
+        <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 8 }}>🕒 Linha do tempo</div>
+        <div style={{ borderLeft: "2px solid var(--border)", paddingLeft: 12, marginBottom: 16 }}>
+          {movs.map(m => <div key={m.id} style={{ marginBottom: 10, position: "relative" }}>
+            <div style={{ position: "absolute", left: -17, top: 3, width: 8, height: 8, borderRadius: "50%", background: "#0ea5e9" }} />
+            <div style={{ fontSize: 11, color: "rgba(var(--ink),0.5)" }}>{fmt(m.created_at)} · {m.usuario}</div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>{movLabel[m.tipo] || m.tipo}{m.de || m.para ? ": " + (m.de || "") + " → " + (m.para || "") : ""}</div>
+            {m.detalhe && <div style={{ fontSize: 12, color: "rgba(var(--ink),0.7)" }}>{m.detalhe}</div>}
+          </div>)}
+          {movs.length === 0 && <div style={{ fontSize: 12, color: "rgba(var(--ink),0.4)" }}>Sem movimentações.</div>}
+        </div>
+
+        <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 8 }}>📎 Anexos ({anx.length})</div>
+        <input type="file" multiple onChange={uploadAnexo} disabled={busy} style={{ fontSize: 12, marginBottom: 8 }} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {anx.map(a => <div key={a.id} onClick={() => verAnexo(a)} style={{ fontSize: 12.5, color: "#0ea5e9", cursor: "pointer", padding: "4px 8px", background: "rgba(var(--ink),0.03)", borderRadius: 6 }}>📄 {a.nome}</div>)}
+          {anx.length === 0 && <div style={{ fontSize: 12, color: "rgba(var(--ink),0.4)" }}>Nenhum anexo.</div>}
+        </div>
+      </div>
+    </div>
+  </ModalWrap>;
+}
+
+function btnMini(cor) { return { padding: "8px 12px", borderRadius: 8, border: cor ? "none" : "1px solid var(--border)", background: cor || "var(--card)", color: cor ? "#fff" : "var(--tx)", fontSize: 12.5, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }; }
+
+
 function BuscarChipTab({ supabaseClient }) {
   const selR = { padding:"8px 12px", borderRadius:9, border:"1px solid rgba(var(--ink),0.12)", background:"var(--card)", color:"var(--tx)", fontSize:13, cursor:"pointer" };
   const [chip, setChip] = useState("");
@@ -7922,7 +8294,7 @@ const TAB_SUBTITLES={
   importacao:"Importação de planilhas e integração Segware",
   usuarios:"Gestão de usuários do sistema",
 };
-const SIDEBAR_NAV=[
+const SIDEBAR_NAV=[{standalone:true,key:"reclamacoes",label:"Gestão de Reclamações",icon:"📣",accent:"#f43f5e"},
   { standalone:true, key:"dashboard", label:"Dashboard", icon:"📊" },
   { groupKey:"operacao", groupLabel:"Operação", groupIcon:"🚦", items:[
     { key:"central", label:"Central", icon:"🎧", accent:"#0ea5e9" },
@@ -8547,6 +8919,7 @@ function App() {
       {aba==="conferencia"&&<ConferenciaTab supabaseClient={supabaseClient} />}
       {aba==="rotasDeslig"&&<RotasDesligTab supabaseClient={supabaseClient} />}
       {aba==="buscarChip"&&<BuscarChipTab supabaseClient={supabaseClient} />}
+            {aba==="reclamacoes"&&<ReclamacoesTab supabaseClient={supabaseClient} usuario={usuario} isAdmin={isAdmin} />}
       {aba==="equipamentos"&&<EquipamentosTab supabaseClient={supabaseClient} usuario={usuario} />}
       {aba==="importacao"&&isAdmin&&<ImportTab onImportClients={handleImportClients} onImportDispatches={handleImportDispatches} onImportEventosSaude={handleImportEventosSaude} clients={clients} dispatches={dispatches} eventosSaude={eventosSaude} supabaseClient={supabaseClient} onRefresh={carregarDados}
         confirmLimparDesl={confirmLimparDesl} setConfirmLimparDesl={setConfirmLimparDesl} confirmTextDesl={confirmTextDesl} setConfirmTextDesl={setConfirmTextDesl} handleLimparDeslocamentos={handleLimparDeslocamentos}
