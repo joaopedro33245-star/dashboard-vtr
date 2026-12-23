@@ -326,9 +326,11 @@ export default async function handler(req, res) {
       let arr = [];
       try { const r = await fetch("https://api.segware.com.br/v2/accounts?companyId=" + companyId, { headers: pubH }); arr = await r.json(); } catch (e) { return res.status(200).json({ error: "fetch: " + e.message }); }
       arr = Array.isArray(arr) ? arr : [];
-      const ids = arr.filter(a => a && a.id).map(a => a.id);
-      const enabled = arr.filter(a => a && a.id && a.enabled !== false).length;
-      return res.status(200).json({ companyId, total: ids.length, enabled, ids });
+      const onlyEn = req.query.enabled === "1";
+      const todos = arr.filter(a => a && a.id);
+      const ids = (onlyEn ? todos.filter(a => a.enabled !== false) : todos).map(a => a.id);
+      const enabled = todos.filter(a => a.enabled !== false).length;
+      return res.status(200).json({ companyId, onlyEnabled: onlyEn, total: ids.length, enabled, ids });
     }
 
     if (fase === "padronizarConfig") {
