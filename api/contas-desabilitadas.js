@@ -346,6 +346,7 @@ export default async function handler(req, res) {
         const g = await readJson(SIGMA_BASE + "/accounts/" + id + "/gprs");
         if (!g.ok) r.gprs = "read_fail:" + g.status;
         else if (!g.j || typeof g.j !== "object" || Object.keys(g.j).length === 0) r.gprs = "sem_gprs";
+        else if (g.j.gprsModule == null || g.j.gprsModule === "") r.gprs = "sem_modulo";
         else {
           const body = Object.assign({}, g.j, { enableKeepAlive: true, keepAliveTime: 90, keepAliveToleranceTime: 0, keepAliveFailureInterval: 720 });
           if (dry) r.gprs = "dry_ok";
@@ -364,8 +365,9 @@ export default async function handler(req, res) {
       const okG = resultados.filter(x => x.gprs === "ok" || x.gprs === "dry_ok").length;
       const okA = resultados.filter(x => x.auto === "ok" || x.auto === "dry_ok").length;
       const semG = resultados.filter(x => x.gprs === "sem_gprs").length;
-      const problemas = resultados.filter(x => !/^(ok|dry_ok|sem_gprs)$/.test(String(x.gprs)) || !/^(ok|dry_ok)$/.test(String(x.auto)));
-      return res.status(200).json({ dry, total: resultados.length, gprsOk: okG, autoOk: okA, semGprs: semG, problemas: problemas.slice(0, 60), amostra: resultados.slice(0, 3) });
+      const semM = resultados.filter(x => x.gprs === "sem_modulo").length;
+      const problemas = resultados.filter(x => !/^(ok|dry_ok|sem_gprs|sem_modulo)$/.test(String(x.gprs)) || !/^(ok|dry_ok)$/.test(String(x.auto)));
+      return res.status(200).json({ dry, total: resultados.length, gprsOk: okG, autoOk: okA, semGprs: semG, semModulo: semM, problemas: problemas.slice(0, 60), amostra: resultados.slice(0, 3) });
     }
 
 
