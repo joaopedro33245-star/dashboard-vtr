@@ -318,6 +318,55 @@ export default async function handler(req, res) {
       return res.status(200).json({ checados: contas.length, achados, falhas: falhas.length });
     }
 
+    if (fase === "listIds") {
+      const companyId = req.query.companyId ? String(req.query.companyId) : null;
+      if (!companyId) return res.status(400).json({ error: "companyId ausente" });
+      const PUB = (process.env.SEGWARE_TOKEN || "").replace(/[\r\n\t]+/g, "").trim();
+      const pubH = { Authorization: PUB.startsWith("Bearer ") ? PUB : "Bearer " + PUB, Accept: "application/json" };
+      let arr = [];
+      try { const r = await fetch("https://api.segware.com.br/v2/accounts?companyId=" + companyId, { headers: pubH }); arr = await r.json(); } catch (e) { return res.status(200).json({ error: "fetch: " + e.message }); }
+      arr = Array.isArray(arr) ? arr : [];
+      const ids = arr.filter(a => a && a.id).map(a => a.id);
+      const enabled = arr.filter(a => a && a.id && a.enabled !== false).length;
+      return res.status(200).json({ companyId, total: ids.length, enabled, ids });
+    }
+
+    if (fase === "padronizarConfig") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const ids = Array.isArray(b.ids) ? b.ids : [];
+      if (!ids.length) return res.status(400).json({ error: "ids ausente" });
+      const dry = b.dry === true;
+      const H = { Authorization: auth, Accept: "application/json", "Content-Type": "application/json" };
+      async function readJson(url) { for (let t = 0; t < 4; t++) { if (t) await new Promise(r => setTimeout(r, 250 * t)); try { const r = await fetch(url, { headers: H }); if (r.ok) return { ok: true, j: await r.json() }; if (r.status === 429 || r.status >= 500) continue; return { ok: false, status: r.status }; } catch (e) {} } return { ok: false, status: 0 }; }
+      async function putJson(url, body) { for (let t = 0; t < 4; t++) { if (t) await new Promise(r => setTimeout(r, 300 * t)); try { const r = await fetch(url, { method: "PUT", headers: H, body: JSON.stringify(body) }); if (r.ok) return { ok: true }; if (r.status === 429 || r.status >= 500) continue; const tx = await r.text(); return { ok: false, status: r.status, msg: tx.slice(0, 100) }; } catch (e) {} } return { ok: false, status: 0 }; }
+      const resultados = await emLotes(ids, Number(b.conc) || 6, async (id) => {
+        const r = { id };
+        const g = await readJson(SIGMA_BASE + "/accounts/" + id + "/gprs");
+        if (!g.ok) r.gprs = "read_fail:" + g.status;
+        else if (!g.j || typeof g.j !== "object" || Object.keys(g.j).length === 0) r.gprs = "sem_gprs";
+        else {
+          const body = Object.assign({}, g.j, { enableKeepAlive: true, keepAliveTime: 90, keepAliveToleranceTime: 0, keepAliveFailureInterval: 720 });
+          if (dry) r.gprs = "dry_ok";
+          else { const p = await putJson(SIGMA_BASE + "/accounts/" + id + "/gprs", body); r.gprs = p.ok ? "ok" : ("put_fail:" + p.status + (p.msg ? ":" + p.msg : "")); }
+        }
+        const a = await readJson(SIGMA_BASE + "/accounts/" + id + "/automaticTests");
+        if (!a.ok) r.auto = "read_fail:" + a.status;
+        else {
+          const cur = (a.j && typeof a.j === "object" && !Array.isArray(a.j)) ? a.j : {};
+          const body = Object.assign({}, cur, { accountId: id, masterCompanyId: Number(MASTER), status: true, automaticTestWithAnyEvent: true, anyEventsForAutomaticTest: true, allowArmDisarm: false, automaticTestTime: 1440, automaticTestToleranceTime: 60 });
+          if (dry) { r.auto = "dry_ok"; r.autoTinhaId = cur.id != null; }
+          else { const p = await putJson(SIGMA_BASE + "/accounts/" + id + "/automaticTests", body); r.auto = p.ok ? "ok" : ("put_fail:" + p.status + (p.msg ? ":" + p.msg : "")); }
+        }
+        return r;
+      });
+      const okG = resultados.filter(x => x.gprs === "ok" || x.gprs === "dry_ok").length;
+      const okA = resultados.filter(x => x.auto === "ok" || x.auto === "dry_ok").length;
+      const semG = resultados.filter(x => x.gprs === "sem_gprs").length;
+      const problemas = resultados.filter(x => !/^(ok|dry_ok|sem_gprs)$/.test(String(x.gprs)) || !/^(ok|dry_ok)$/.test(String(x.auto)));
+      return res.status(200).json({ dry, total: resultados.length, gprsOk: okG, autoOk: okA, semGprs: semG, problemas: problemas.slice(0, 60), amostra: resultados.slice(0, 3) });
+    }
+
+
     return res.status(400).json({ error: "Use fase=contas ou fase=hist" });
   } catch (e) { return res.status(500).json({ error: e.message }); }
 }
