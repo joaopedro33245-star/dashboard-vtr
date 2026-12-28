@@ -327,10 +327,13 @@ export default async function handler(req, res) {
       try { const r = await fetch("https://api.segware.com.br/v2/accounts?companyId=" + companyId, { headers: pubH }); arr = await r.json(); } catch (e) { return res.status(200).json({ error: "fetch: " + e.message }); }
       arr = Array.isArray(arr) ? arr : [];
       const onlyEn = req.query.enabled === "1";
+      const meta = req.query.meta === "1";
       const todos = arr.filter(a => a && a.id);
-      const ids = (onlyEn ? todos.filter(a => a.enabled !== false) : todos).map(a => a.id);
+      const sel = onlyEn ? todos.filter(a => a.enabled !== false) : todos;
+      const ids = sel.map(a => a.id);
       const enabled = todos.filter(a => a.enabled !== false).length;
-      return res.status(200).json({ companyId, onlyEnabled: onlyEn, total: ids.length, enabled, ids });
+      const recs = meta ? sel.map(a => ({ id: a.id, code: a.accountCode, name: a.tradeName || a.name || a.fantasyName || a.companyName || "" })) : undefined;
+      return res.status(200).json({ companyId, onlyEnabled: onlyEn, total: ids.length, enabled, ids, recs });
     }
 
     if (fase === "padronizarConfig") {
@@ -368,6 +371,24 @@ export default async function handler(req, res) {
       const semM = resultados.filter(x => x.gprs === "sem_modulo").length;
       const problemas = resultados.filter(x => !/^(ok|dry_ok|sem_gprs|sem_modulo)$/.test(String(x.gprs)) || !/^(ok|dry_ok)$/.test(String(x.auto)));
       return res.status(200).json({ dry, total: resultados.length, gprsOk: okG, autoOk: okA, semGprs: semG, semModulo: semM, problemas: problemas.slice(0, 60), amostra: resultados.slice(0, 3) });
+    }
+
+
+    if (fase === "checarModulo") {
+      let b = req.body || {}; if (typeof b === "string") { try { b = JSON.parse(b); } catch { b = {}; } }
+      const ids = Array.isArray(b.ids) ? b.ids : [];
+      if (!ids.length) return res.status(400).json({ error: "ids ausente" });
+      const H = { Authorization: auth, Accept: "application/json" };
+      const semModulo = [], semGprs = [], readFail = [];
+      await emLotes(ids, Number(b.conc) || 8, async (id) => {
+        let g = null, ok = false;
+        for (let t = 0; t < 4 && !ok; t++) { if (t) await new Promise(r => setTimeout(r, 250 * t)); try { const r = await fetch(SIGMA_BASE + "/accounts/" + id + "/gprs", { headers: H }); if (r.ok) { g = await r.json(); ok = true; } else if (r.status === 429 || r.status >= 500) continue; else break; } catch (e) {} }
+        if (!ok) readFail.push(id);
+        else if (!g || typeof g !== "object" || Object.keys(g).length === 0) semGprs.push(id);
+        else if (g.gprsModule == null || g.gprsModule === "") semModulo.push(id);
+        return null;
+      });
+      return res.status(200).json({ total: ids.length, semModulo, semGprs, readFail });
     }
 
 
